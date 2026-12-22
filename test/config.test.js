@@ -18,17 +18,28 @@ test('only the Discord token is required and logging defaults to debug', () => {
 })
 
 test('configuration reports all errors without echoing invalid values', () => {
-  const { errors } = readConfig({
+  const invalid = {
     DISCORD_TOKEN: ' ',
     DISCORD_GUILD_ID: 'invalid-guild',
     LOG_LEVEL: 'invalid-level',
+    GITHUB_REPOSITORY: 'invalid-repository',
+    DOCS_REPOSITORY: 'invalid-docs',
+    GITHUB_APP_ID: 'invalid-app',
+    GITHUB_INSTALLATION_ID: 'invalid-installation',
+    LLM_BASE_URL: 'invalid-llm',
+    DOCS_ORIGIN: 'invalid-origin',
+  }
+  const { errors } = readConfig({
+    ...invalid,
+    GITHUB_PRIVATE_KEY: 'fake-key',
+    LLM_MODEL: 'fake-model',
   })
 
-  assert.equal(errors.length, 3)
-  for (const variable of ['DISCORD_TOKEN', 'DISCORD_GUILD_ID', 'LOG_LEVEL']) {
+  assert.equal(errors.length, Object.keys(invalid).length)
+  for (const variable of Object.keys(invalid)) {
     assert.ok(errors.some((error) => error.startsWith(variable)))
   }
-  assert.doesNotMatch(errors.join('\n'), /invalid-guild|invalid-level/)
+  assert.ok(!errors.join('\n').includes('invalid-'))
 })
 
 test('optional configuration accepts valid IDs and documented log levels', () => {
