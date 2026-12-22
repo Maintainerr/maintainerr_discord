@@ -249,14 +249,28 @@ test('attachment allowlist rejects size, executables and disguised binary files'
     contentType: 'text/plain',
     url: 'https://cdn.discordapp.com/attachments/fake/log',
   }
-  await assert.rejects(
-    downloadAttachment(
-      file,
-      100,
-      async () => new Response(Buffer.from('PK\u0000\u0000'))
-    ),
-    /binary/
-  )
+  for (const log of [
+    '7z extraction failed',
+    'MZ header not found',
+    'PK constraint failed',
+    'Rar! archive skipped',
+  ])
+    await assert.doesNotReject(
+      downloadAttachment(file, 100, async () => new Response(log))
+    )
+  // A 7z header is not valid UTF-8 and a zip header holds a NUL byte.
+  for (const header of [
+    [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c],
+    [0x50, 0x4b, 0x03, 0x04, 0x14, 0x00],
+  ])
+    await assert.rejects(
+      downloadAttachment(
+        file,
+        100,
+        async () => new Response(Buffer.from(header))
+      ),
+      /binary/
+    )
   await assert.rejects(
     downloadAttachment(
       { ...file, name: 'fake.png', contentType: 'image/png' },
