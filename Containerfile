@@ -5,7 +5,7 @@
 # package.json, yarn.lock and src are copied; .containerignore keeps .env, .env.*,
 # .git and README.md out of the build context.
 
-FROM node:26-alpine
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 
 WORKDIR /app
 
@@ -14,7 +14,7 @@ WORKDIR /app
 RUN npm install -g yarn@1.22.22
 
 COPY package.json yarn.lock ./
-RUN yarn install --frozen-lockfile --production
+RUN yarn install --frozen-lockfile --production --ignore-scripts
 
 COPY src ./src
 
@@ -23,7 +23,7 @@ COPY src ./src
 # image already ships an unprivileged `node` user. Ownership is set before
 # VOLUME so a fresh named volume inherits it on first mount.
 # Mount a named volume at /data; reports and pending jobs must survive replacement.
-RUN mkdir -p /data && chown -R node:node /data /app
+RUN mkdir -p /data && chown node:node /data
 USER node
 VOLUME ["/data"]
 
