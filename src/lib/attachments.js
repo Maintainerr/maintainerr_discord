@@ -78,15 +78,7 @@ export async function downloadAttachment(
   }
   if (classification.kind === 'image' && !signatures[classification.type])
     throw new Error('The file content does not match its image type.')
-  if (
-    classification.kind === 'text' &&
-    (!isUtf8(bytes) ||
-      bytes.includes(0) ||
-      ['PK', 'MZ', 'Rar!', '7z'].some((prefix) =>
-        filePrefix.startsWith(prefix)
-      ) ||
-      (bytes[0] === 31 && bytes[1] === 139))
-  )
+  if (classification.kind === 'text' && (!isUtf8(bytes) || bytes.includes(0)))
     throw new Error(
       'This file contains binary data. Copy the log into a plain text file instead.'
     )
