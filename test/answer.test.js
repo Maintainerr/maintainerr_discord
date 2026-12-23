@@ -49,11 +49,14 @@ test('provider failure or an ungrounded citation falls back to doc links', async
       'docs/Rules.mdx'
     )
   )
+  const [{ url }] = docs.search('Plex connection', 3)
   for (const complete of [
     async () => {
       throw new Error('quota reached')
     },
     async () => 'Use https://untrusted.invalid/setting',
+    // A valid citation does not carry a link whose scheme is uppercase.
+    async () => `See ${url} and HTTPS://untrusted.invalid/setting`,
   ]) {
     const answer = createAnswerer({
       docs,
