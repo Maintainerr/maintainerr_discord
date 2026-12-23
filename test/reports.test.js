@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { generateKeyPairSync } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,6 +8,7 @@ import { ChannelType, Collection } from 'discord.js'
 import { openDatabase } from '../src/db.js'
 import { createReportService } from '../src/capabilities/reports/service.js'
 import { createReportDiscord } from '../src/capabilities/reports/discord.js'
+import reportsCapability from '../src/capabilities/reports/index.js'
 import { redactSecrets } from '../src/lib/redaction.js'
 import {
   classifyAttachment,
@@ -226,6 +228,124 @@ test('the launcher posts its embed without suppressing it', async (t) => {
   const embed = sent.embeds[0].toJSON()
   assert.equal(embed.title, 'Report a Bug')
   assert.ok(embed.fields.some((field) => field.value.includes('<#forum>')))
+})
+
+test('one failed report restore or a bad App key stops nothing else; a failed setup keeps sync off', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  // GitHub refuses every request, so a started bridge claims the queued
+  // publish job once and then warns.
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response('', { status: 500 })
+  )
+  const key = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  }).privateKey.export({ type: 'pkcs8', format: 'pem' })
+  const syncFailed =
+    'GitHub sync failed. Check the App configuration and permissions.'
+  for (const [overrides, restoring, warnings, attempts] of [
+    [{}, true, [syncFailed], 1],
+    [
+      { forumChannelId: 'missing' },
+      false,
+      ['Report setup failed. Check the forum, launcher, and bot permissions.'],
+      0,
+    ],
+    [
+      { githubPrivateKey: 'not a key' },
+      true,
+      ['GitHub sync could not start. Check GITHUB_PRIVATE_KEY.'],
+      0,
+    ],
+  ]) {
+    const store = openDatabase(':memory:')
+    t.after(() => store.close())
+    const reports = createReportService(store, { githubEnabled: true })
+    const [first, second] = [0, 30000].map((now) =>
+      reports.create(reportInput(now))
+    )
+    reports.attachThread(first.id, 'thread-a', 'control-a')
+    reports.attachThread(second.id, 'thread-b', 'control-b')
+    reports.finish(second.id, 'fake-user')
+    reports.requestPublish(second.id, { staff: true, guildId: 'fake-guild' })
+    const edited = []
+    const debugged = []
+    const warned = []
+    const thread = (id) => ({
+      members: {
+        add: async () => {
+          if (id === 'thread-a')
+            throw Object.assign(new Error('Internal Server Error'), {
+              status: 500,
+            })
+        },
+      },
+      messages: { edit: async () => edited.push(id) },
+    })
+    const channels = new Map([
+      [
+        'forum',
+        { id: 'forum', type: ChannelType.GuildForum, guildId: 'fake-guild' },
+      ],
+      [
+        'launcher',
+        {
+          guildId: 'fake-guild',
+          isTextBased: () => true,
+          messages: { fetch: async () => new Collection() },
+          send: async () => ({ id: 'launcher-message' }),
+        },
+      ],
+      ['thread-a', thread('thread-a')],
+      ['thread-b', thread('thread-b')],
+    ])
+    const handlers = {}
+    const ctx = {
+      store,
+      cleanup: [],
+      logger: {
+        debug: (message) => debugged.push(message),
+        warn: (message) => warned.push(message),
+      },
+      config: {
+        githubEnabled: true,
+        forumChannelId: 'forum',
+        launcherChannelId: 'launcher',
+        supportChannelIds: [],
+        githubAppId: '1',
+        githubInstallationId: '2',
+        githubRepository: 'Example/scratch',
+        githubPrivateKey: key,
+        ...overrides,
+      },
+    }
+    reportsCapability.register(
+      {
+        user: { id: 'bot' },
+        channels: { fetch: async (id) => channels.get(id) },
+        on() {},
+        once: (event, listener) => (handlers[event] = listener),
+      },
+      ctx
+    )
+    await handlers.clientReady()
+    for (const cleanup of ctx.cleanup) await cleanup()
+    // The failed report gets one debug line and the next one is restored.
+    assert.deepEqual(edited, restoring ? ['thread-b'] : [])
+    assert.equal(
+      debugged.filter(
+        (message) =>
+          message === `Report ${first.id} could not restore its thread:`
+      ).length,
+      restoring ? 1 : 0
+    )
+    assert.deepEqual(warned, warnings)
+    assert.equal(
+      store.db.prepare('SELECT attempts FROM jobs').get().attempts,
+      attempts
+    )
+  }
 })
 
 test('attachment allowlist rejects size, executables and disguised binary files', async () => {

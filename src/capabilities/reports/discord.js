@@ -297,7 +297,6 @@ export function createReportDiscord(client, ctx) {
           await ensureThread(report)
           await update(service.get(report.id))
         } catch (err) {
-          if (![10003, 50001, 50013].includes(err.code)) throw err
           if (err.code === 10003)
             ctx.store.setCursor(
               `discord:deleted-thread:${report.thread_id}`,

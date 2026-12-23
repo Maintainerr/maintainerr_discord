@@ -18,20 +18,31 @@ export default {
     client.once('clientReady', async () => {
       try {
         await ctx.reports.ready()
-        if (ctx.config.githubEnabled) {
-          const bridge = createBridge({
-            ...ctx,
-            github: createGitHub(ctx.config),
-          })
-          ctx.cleanup.push(() => bridge.stop())
-          bridge.start()
-        } else
-          ctx.logger.debug(
-            'GitHub publishing is disabled. Reports stay in Discord.'
-          )
       } catch (err) {
         ctx.logger.warn(
           'Report setup failed. Check the forum, launcher, and bot permissions.'
+        )
+        ctx.logger.debug(describeError(err))
+        // No GitHub sync: its failure notices fall back to the launcher, and
+        // only ready() checks that the launcher is in the forum's server.
+        return
+      }
+      if (!ctx.config.githubEnabled) {
+        ctx.logger.debug(
+          'GitHub publishing is disabled. Reports stay in Discord.'
+        )
+        return
+      }
+      try {
+        const bridge = createBridge({
+          ...ctx,
+          github: createGitHub(ctx.config),
+        })
+        ctx.cleanup.push(() => bridge.stop())
+        bridge.start()
+      } catch (err) {
+        ctx.logger.warn(
+          'GitHub sync could not start. Check GITHUB_PRIVATE_KEY.'
         )
         ctx.logger.debug(describeError(err))
       }
