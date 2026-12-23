@@ -289,19 +289,26 @@ export function createReportDiscord(client, ctx) {
         throw new Error(
           'DISCORD_FORUM_CHANNEL_ID must identify a forum channel.'
         )
+      // Which reports to recover is settled before awaiting the launcher: a
+      // report created from here on is posted by its own create path.
+      const known = new Set(service.pending().map(({ id }) => id))
       await launcher()
-      for (const report of service.pending()) {
-        if (ctx.store.getCursor(`discord:deleted-thread:${report.thread_id}`))
+      // Current rows, so a report cancelled meanwhile is not reopened.
+      const pending = service.pending().filter(({ id }) => known.has(id))
+      for (const report of pending) {
+        if (
+          report.thread_id &&
+          ctx.store.getCursor(`discord:deleted-thread:${report.thread_id}`)
+        )
           continue
         try {
           await ensureThread(report)
           await update(service.get(report.id))
         } catch (err) {
-          if (err.code === 10003)
-            ctx.store.setCursor(
-              `discord:deleted-thread:${report.thread_id}`,
-              'true'
-            )
+          // ensureThread may have just attached a post.
+          const threadId = service.get(report.id)?.thread_id
+          if (err.code === 10003 && threadId)
+            ctx.store.setCursor(`discord:deleted-thread:${threadId}`, 'true')
           ctx.logger.debug(
             `Report ${report.id} could not restore its thread:`,
             describeError(err)
