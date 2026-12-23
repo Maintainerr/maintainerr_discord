@@ -153,6 +153,12 @@ export function openDatabase(path = '/data/bot.sqlite') {
     deleteCursor(key) {
       db.prepare('DELETE FROM poll_cursor WHERE key = ?').run(key)
     },
+    // Deletes the cursors under a key prefix last written before a time.
+    pruneCursors(prefix, before) {
+      db.prepare(
+        'DELETE FROM poll_cursor WHERE instr(key, ?) = 1 AND updated_at < ?'
+      ).run(prefix, before)
+    },
     consumeDaily(key, limit, now = Date.now()) {
       return transaction(() => {
         const day = new Date(now).toISOString().slice(0, 10)

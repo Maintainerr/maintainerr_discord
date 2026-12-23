@@ -365,3 +365,72 @@ test('This Did Not Help pings the support role once per answer, only in support 
       'report:bug'
     )
 })
+
+test('support answers a message once and a member at most every 30 seconds, and prunes expired reservations', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const store = openDatabase(':memory:')
+  t.after(() => store.close())
+  const onMessage = capture(support.register, {
+    config: { supportChannelIds: ['support'] },
+    store,
+    logger: { debug() {} },
+    answer: async () => 'An answer.',
+  })
+  const answered = []
+  // A resumed gateway session can deliver a message id again.
+  const ask = (id, author) =>
+    onMessage({
+      id,
+      channelId: 'support',
+      channel: { parentId: null },
+      content: 'Why is my collection empty?',
+      author: { id: author, bot: false, tag: author },
+      attachments: [],
+      reply: async () => answered.push(id),
+    })
+  const rows = () =>
+    store.db
+      .prepare('SELECT key FROM poll_cursor ORDER BY key')
+      .all()
+      .map((row) => row.key)
+  // A This Did Not Help ping is kept for as long as its button exists.
+  store.setCursor('support:escalated:answer', '')
+  await ask('first', 'ann')
+  // The cooldown ends at 30 seconds; a replayed message is still not answered.
+  t.mock.timers.setTime(29999)
+  await ask('second', 'ann')
+  assert.deepEqual(answered, ['first'])
+  t.mock.timers.setTime(30000)
+  await ask('first', 'ann')
+  await ask('second', 'ann')
+  assert.deepEqual(answered, ['first', 'second'])
+  assert.deepEqual(rows(), [
+    'support:escalated:answer',
+    'support:question:first',
+    'support:question:second',
+    'support:user:ann',
+  ])
+  // Once her cooldown has passed, the next question removes her user row.
+  t.mock.timers.setTime(60001)
+  await ask('third', 'ben')
+  assert.deepEqual(rows(), [
+    'support:escalated:answer',
+    'support:question:first',
+    'support:question:second',
+    'support:question:third',
+    'support:user:ben',
+  ])
+  // A day on, the first question's row goes too, and a message answered less
+  // than a day ago is still not answered twice.
+  t.mock.timers.setTime(24 * 60 * 60 * 1000 + 15000)
+  await ask('fourth', 'cal')
+  assert.deepEqual(rows(), [
+    'support:escalated:answer',
+    'support:question:fourth',
+    'support:question:second',
+    'support:question:third',
+    'support:user:cal',
+  ])
+  await ask('second', 'ann')
+  assert.deepEqual(answered, ['first', 'second', 'third', 'fourth'])
+})
