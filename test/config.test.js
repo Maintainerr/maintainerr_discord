@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readConfig, LOG_LEVELS } from '../src/config.js'
+import { isDigits } from '../src/lib/http.js'
 
 test('only the Discord token is required and logging defaults to debug', () => {
   const { config, errors } = readConfig({ DISCORD_TOKEN: 'fake-token' })
@@ -69,12 +70,38 @@ test('optional configuration accepts valid IDs and documented log levels', () =>
     '1234567890123456',
     '123456789012345678901',
     'guild-name',
+    '+12345678901234567',
+    '-12345678901234567',
+    '123456789 12345678',
+    '1234567890123456.7',
+    '\u0661'.repeat(17),
   ]) {
-    assert.equal(
-      readConfig({ DISCORD_TOKEN: 'fake-token', DISCORD_GUILD_ID: id }).errors
-        .length,
-      1
-    )
+    // One variable for each place that checks a Discord ID.
+    for (const variable of [
+      'DISCORD_GUILD_ID',
+      'DISCORD_FORUM_CHANNEL_ID',
+      'DISCORD_WELCOME_ROLE_ID',
+      'DISCORD_SUPPORT_CHANNEL_IDS',
+    ]) {
+      const { errors } = readConfig({
+        DISCORD_TOKEN: 'fake-token',
+        [variable]: id,
+      })
+      assert.equal(errors.length, 1, `${variable} ${id}`)
+    }
+  }
+  // Numbers are one or more ASCII digits: no sign, space, decimal point or
+  // exponent.
+  assert.equal(isDigits(''), false)
+  for (const value of ['+1', '-1', '1 2', '1.5', '1e3', '\u0661']) {
+    const { errors } = readConfig({
+      DISCORD_TOKEN: 'fake-token',
+      GITHUB_APP_ID: value,
+      GITHUB_INSTALLATION_ID: '1',
+      GITHUB_PRIVATE_KEY: 'fake-key',
+      LLM_DAILY_LIMIT: value,
+    })
+    assert.equal(errors.length, 2, value)
   }
 })
 

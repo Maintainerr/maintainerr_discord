@@ -94,7 +94,7 @@ export async function handleBotCommand(interaction, { logger }) {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral })
   } catch (err) {
     // Nothing left to reply with if even the deferral missed the window.
-    logger.error('handleSlashCommand could not defer:', describeError(err))
+    logger.debug('[testmedia] Could not defer the reply:', describeError(err))
     return
   }
 
@@ -117,7 +117,10 @@ export async function handleBotCommand(interaction, { logger }) {
         "Check your DMs. I'll decode your Maintainerr test result there.",
     })
   } catch (err) {
-    logger.error('handleSlashCommand error:', describeError(err))
+    logger.debug(
+      '[testmedia] Could not send the DM or confirm it:',
+      describeError(err)
+    )
 
     const content =
       err?.code === CANNOT_SEND_DM
@@ -127,8 +130,8 @@ export async function handleBotCommand(interaction, { logger }) {
     try {
       await interaction.editReply({ content })
     } catch (replyErr) {
-      logger.error(
-        'handleSlashCommand could not report failure:',
+      logger.debug(
+        '[testmedia] Could not report the failure:',
         describeError(replyErr)
       )
     }

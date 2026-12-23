@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   findPaste,
+  handleBotCommand,
   handleChannelMessage,
   handleDM,
   isTestMediaText,
@@ -135,4 +136,48 @@ test('a paste after a sentence, inside a code fence or in an attached file is st
     [paste, paste]
   )
   assert.equal(downloads, 1, 'both listeners must share one download')
+})
+
+test('routine /testmedia failures are logged at debug and the member still hears about a refused DM', async () => {
+  // 50007: the member's settings refuse DMs. 10062: the interaction expired.
+  const refuse = (code) => async () => {
+    throw Object.assign(new Error('Discord refused the request'), { code })
+  }
+  for (const [stubs, causes, replies] of [
+    // The deferral missed its window, so there is nothing to reply with.
+    [{ deferReply: refuse(10062) }, [10062], []],
+    [
+      {},
+      [50007],
+      [
+        "I couldn't send you a DM. Make sure your privacy settings allow DMs from members of this server.",
+      ],
+    ],
+    [{ editReply: refuse(10062) }, [50007, 10062], []],
+  ]) {
+    const logs = []
+    const sent = []
+    const log = (level) => (text, cause) =>
+      logs.push([level, text.startsWith('[testmedia] '), cause?.code])
+    await handleBotCommand(
+      {
+        user: {
+          tag: 'fake-member',
+          createDM: async () => ({ send: refuse(50007) }),
+        },
+        guildId: null,
+        deferReply: async () => {},
+        editReply: async ({ content }) => sent.push(content),
+        ...stubs,
+      },
+      {
+        logger: { debug: log('debug'), warn: log('warn'), error: log('error') },
+      }
+    )
+    assert.deepEqual(logs, [
+      ['debug', true, undefined],
+      ...causes.map((code) => ['debug', true, code]),
+    ])
+    assert.deepEqual(sent, replies)
+  }
 })
