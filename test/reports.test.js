@@ -5,10 +5,15 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ChannelType, Collection } from 'discord.js'
-import { openDatabase } from '../src/db.js'
+import { openDatabase, MAX_JOB_ATTEMPTS } from '../src/db.js'
 import { createReportService } from '../src/capabilities/reports/service.js'
-import { createReportDiscord } from '../src/capabilities/reports/discord.js'
+import {
+  createReportDiscord,
+  reportControls,
+} from '../src/capabilities/reports/discord.js'
 import reportsCapability from '../src/capabilities/reports/index.js'
+import { createBridge } from '../src/github/bridge.js'
+import { createDiscordRelay } from '../src/github/discord-relay.js'
 import { redactSecrets } from '../src/lib/redaction.js'
 import {
   classifyAttachment,
@@ -276,6 +281,131 @@ test('publishing requires staff and a completed collection, and queues only once
     1
   )
   assert.throws(() => reports.edit(report.id, 'fake-user', fields), /no longer/)
+})
+
+test('staff can publish again after the publish job stops retrying', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const store = openDatabase(':memory:')
+  t.after(() => store.close())
+  const reports = createReportService(store, { githubEnabled: true })
+  const report = reports.create(reportInput(0))
+  reports.attachThread(report.id, 'fake-thread', 'fake-control')
+  reports.finish(report.id, 'fake-user')
+  const notices = []
+  const bridge = createBridge({
+    store,
+    github: { root: '/repos/example/scratch' },
+    relay: { failed: async ({ state }, { id }) => notices.push([state, id]) },
+    logger: { debug() {}, warn() {} },
+  })
+  const publish = () =>
+    reports.requestPublish(report.id, { staff: true, guildId: 'fake-guild' })
+  const jobs = () => store.db.prepare('SELECT * FROM jobs ORDER BY id').all()
+  const changes = () =>
+    store.db.prepare('SELECT total_changes() AS count').get().count
+  const unchanged = (press) => {
+    const before = changes()
+    press()
+    assert.equal(changes(), before)
+  }
+  const exhaust = (attempts) => {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      t.mock.timers.tick(60000)
+      store.retry(store.claimBatch()[0], 'GitHub returned HTTP 502.')
+    }
+  }
+  publish()
+  assert.deepEqual(
+    reportControls(reports.get(report.id)).flatMap((row) =>
+      row.toJSON().components.map((button) => button.custom_id)
+    ),
+    [`report:staff:${report.id}`]
+  )
+  exhaust(MAX_JOB_ATTEMPTS)
+  // Unbound, the retry is refused, so no queued job outlives these attempts.
+  unchanged(() => assert.throws(publish, /restore the repository binding/))
+  store.setCursor('github:repository', '/repos/example/scratch')
+  await bridge.runJobs()
+  const [failed] = jobs()
+  const notice = `job:failure:${failed.created_at}:${failed.id}`
+  publish()
+  const [kept, retried] = jobs()
+  // The stopped job keeps its row and notice; the retry is a new job.
+  assert.deepEqual(
+    [kept.id, kept.status, store.getCursor(notice)?.cursor, retried?.status],
+    [failed.id, 'failed', 'notified', 'pending']
+  )
+  assert.ok(retried.id > failed.id && retried.created_at > failed.created_at)
+  // Pressing again writes nothing while the new job waits or runs.
+  unchanged(publish)
+  const [claimed] = store.claimBatch()
+  assert.equal(claimed.id, retried.id)
+  unchanged(publish)
+  store.retry(claimed, 'GitHub returned HTTP 502.')
+  exhaust(MAX_JOB_ATTEMPTS - 1)
+  await bridge.runJobs()
+  // The second failure gets its own notice, and the first is not repeated.
+  assert.deepEqual(notices, [
+    ['publishing', failed.id],
+    ['publishing', retried.id],
+  ])
+  // Pruning removes the stopped job together with its notice cursor.
+  t.mock.timers.tick(31 * 86400000)
+  store.pruneJobs()
+  assert.deepEqual(jobs(), [])
+  assert.equal(store.getCursor(notice), undefined)
+  // Unbound, the retry is refused even once its job is pruned.
+  store.deleteCursor('github:repository')
+  unchanged(() => assert.throws(publish, /restore the repository binding/))
+  // Bound, a failed job already pruned after 30 days is queued again too.
+  store.setCursor('github:repository', '/repos/example/scratch')
+  publish()
+  assert.equal(store.claimBatch().length, 1)
+})
+
+test('the failure notice offers a retry only where staff can still queue one', async (t) => {
+  const store = openDatabase(':memory:')
+  t.after(() => store.close())
+  const sent = []
+  const relay = createDiscordRelay(
+    {
+      user: { id: 'fake-bot' },
+      channels: {
+        fetch: async (id) => {
+          const code = { 'deleted-thread': 10003, 'hidden-thread': 50013 }[id]
+          if (code) throw Object.assign(new Error('Unavailable'), { code })
+          return {
+            messages: { fetch: async () => new Collection() },
+            send: async ({ content }) => ({ id: sent.push(content) }),
+          }
+        },
+      },
+    },
+    {
+      store,
+      config: { staffRoleId: 'fake-staff', launcherChannelId: 'fake-launcher' },
+    }
+  )
+  for (const [index, [state, thread, kind, offered]] of [
+    ['publishing', 'fake-thread', 'publish', true],
+    // Fixed permissions make the thread's Staff Actions reachable again.
+    ['publishing', 'hidden-thread', 'publish', true],
+    ['publishing', 'deleted-thread', 'publish', false],
+    // The issue exists; only its Discord update failed.
+    ['published', 'fake-thread', 'publish', false],
+    ['published', 'fake-thread', 'comment', false],
+  ].entries()) {
+    await relay.failed(
+      { id: 'fake-report', guild_id: 'fake-guild', thread_id: thread, state },
+      { id: index, created_at: 0, kind, attempts: MAX_JOB_ATTEMPTS }
+    )
+    assert.equal(sent.length, index + 1)
+    assert.equal(
+      sent[index].includes('To retry, choose Staff Actions'),
+      offered,
+      `${state} ${thread} ${kind}`
+    )
+  }
 })
 
 test('only bugs open the report form; feature ideas and questions go elsewhere', async (t) => {

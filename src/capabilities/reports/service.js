@@ -177,17 +177,31 @@ export function createReportService(store, config) {
         const report = get(id)
         if (!report || report.guild_id !== guildId)
           throw new ReportError('Report not found in this server.')
-        if (report.state === 'published' || report.state === 'publishing')
-          return report
-        if (report.state !== 'ready' || !report.thread_id)
+        const dedupeKey = `publish:${id}`
+        if (report.state === 'published') return report
+        if (report.state === 'publishing') {
+          const job = db
+            .prepare('SELECT id, status FROM jobs WHERE dedupe_key = ?')
+            .get(dedupeKey)
+          if (['pending', 'running'].includes(job?.status)) return report
+          // Until a repository is bound, a queued retry could outlive the
+          // bridge's history and publish to whatever repository is configured.
+          if (!store.getCursor('github:repository')?.cursor)
+            throw new ReportError(
+              'GitHub publishing is disabled. A maintainer must restore the repository binding first.'
+            )
+          // Retire, not reset or delete: a retry needs its own notice key,
+          // and this job keeps its notice and history until pruning.
+          if (job)
+            db.prepare('UPDATE jobs SET dedupe_key = ? WHERE id = ?').run(
+              `${dedupeKey}:${job.id}`,
+              job.id
+            )
+        } else if (report.state !== 'ready' || !report.thread_id)
           throw new ReportError(
             'The reporter must finish collecting files first.'
           )
-        store.enqueue(
-          'publish',
-          { reportId: id },
-          { dedupeKey: `publish:${id}` }
-        )
+        store.enqueue('publish', { reportId: id }, { dedupeKey })
         db.prepare(
           "UPDATE reports SET state = 'publishing', updated_at = ? WHERE id = ?"
         ).run(Date.now(), id)

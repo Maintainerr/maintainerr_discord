@@ -92,18 +92,33 @@ export function createDiscordRelay(client, ctx) {
       const key = `job:failure:${job.created_at}:${job.id}`
       const content =
         `<@&${ctx.config.staffRoleId}> Report ${report.id}: ${job.kind} stopped after ${job.attempts} attempts. ` +
-        'Check the report and service permissions before retrying manually.'
+        'Check the report and service permissions.'
+      // Publish to GitHub queues a new job only while the report is publishing.
+      const retry =
+        report.state === 'publishing'
+          ? ' To retry, choose Staff Actions, then Publish to GitHub.'
+          : ''
       const staff = ctx.config.staffRoleId ? [ctx.config.staffRoleId] : []
       const fallback = () =>
         relay.sendOnce(
           ctx.config.launcherChannelId,
           id,
-          `${content}\nThe report thread is deleted or inaccessible: https://discord.com/channels/${report.guild_id}/${report.thread_id}`,
+          content +
+            // A deleted thread took its Staff Actions button with it.
+            (ctx.store.getCursor(`discord:deleted-thread:${report.thread_id}`)
+              ? ''
+              : retry) +
+            `\nThe report thread is deleted or inaccessible: https://discord.com/channels/${report.guild_id}/${report.thread_id}`,
           staff
         )
       if (ctx.store.getCursor(key)?.cursor === 'launcher') return fallback()
       try {
-        return await relay.sendOnce(report.thread_id, id, content, staff)
+        return await relay.sendOnce(
+          report.thread_id,
+          id,
+          content + retry,
+          staff
+        )
       } catch (err) {
         if (err.code !== 10003 && err.code !== 50001 && err.code !== 50013)
           throw err
