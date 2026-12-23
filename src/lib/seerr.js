@@ -1,4 +1,5 @@
-export const URLS = /https?:\/\/[^\s)\]>]+/g
+// Schemes are case-insensitive, so HTTPS:// is a link too.
+export const URLS = /https?:\/\/[^\s)\]>]+/gi
 
 // Published routes can retain legacy product names.
 export function useSeerrName(value) {
