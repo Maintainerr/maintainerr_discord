@@ -19,6 +19,10 @@ export function feedbackRow() {
 
 export function reserveQuestion(ctx, userId, questionId, now = Date.now()) {
   return ctx.store.transaction(() => {
+    // A user row matters only for the cooldown, and a question row only while
+    // a resumed gateway session could replay its message.
+    ctx.store.pruneCursors('support:user:', now - 30000)
+    ctx.store.pruneCursors('support:question:', now - 24 * 60 * 60 * 1000)
     const previous = ctx.store.getCursor(`support:user:${userId}`)
     if (previous && previous.updated_at > now - 30000) return false
     if (ctx.store.getCursor(`support:question:${questionId}`)) return false
