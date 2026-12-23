@@ -183,6 +183,122 @@ test('support answers each forum post once, using its title, and leaves pastes t
   assert.doesNotMatch(answered.at(-1).payload.content, /Tip:/)
 })
 
+test('a screenshot in a support post is decoded only when it holds a Test Media result', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const store = openDatabase(':memory:')
+  t.after(() => store.close())
+  const config = {
+    featureScreenshots: true,
+    supportChannelIds: ['support'],
+    attachmentMaxBytes: 1048576,
+  }
+  const ctx = {
+    config,
+    store,
+    logger: { debug() {} },
+    answer: async () => 'An answer.',
+  }
+  const listeners = [testmedia, support].map((capability) =>
+    capture(capability.register, ctx)
+  )
+  // Each post has its own author, so the cooldown cannot hide an answer.
+  const post = async (
+    id,
+    {
+      extracted,
+      mentions = [],
+      content = 'Sonarr says the root folder is missing, see screenshot.',
+    } = {}
+  ) => {
+    const used = { downloads: 0, calls: 0 }
+    // A PNG signature is all the download checks.
+    ctx.fetch = async () => {
+      used.downloads += 1
+      return new Response(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    }
+    ctx.provider = extracted && {
+      vision: true,
+      complete: async () => {
+        used.calls += 1
+        return extracted
+      },
+    }
+    const replies = []
+    const sent = []
+    const message = {
+      id,
+      channelId: id,
+      guildId: 'guild',
+      content,
+      author: { id, bot: false, tag: id },
+      channel: {
+        parentId: 'support',
+        name: 'Root folder error',
+        type: ChannelType.PublicThread,
+        isThread: () => true,
+        send: async (body) => sent.push(body),
+      },
+      mentions: { users: new Set(mentions) },
+      attachments: [
+        {
+          name: 'error.png',
+          contentType: 'image/png',
+          size: 8,
+          url: 'https://cdn.discordapp.com/attachments/1/2/error.png',
+        },
+      ],
+      reply: async (body) => replies.push(body.content),
+    }
+    await Promise.all(listeners.map((onMessage) => onMessage(message)))
+    return {
+      replies,
+      decoded: sent.some((body) => body.embeds?.length > 0),
+      ...used,
+    }
+  }
+  const result = JSON.stringify(
+    payload([section([rule()])], { title: 'The Lantern Orchard' })
+  )
+  const other = 'A Sonarr error dialog.'
+  const unread = { replies: ['An answer.'], decoded: false }
+  // Both listeners share one download and one model call per image.
+  const readOnce = { downloads: 1, calls: 1 }
+  assert.deepEqual(await post('no-model'), {
+    ...unread,
+    downloads: 0,
+    calls: 0,
+  })
+  assert.deepEqual(await post('other', { extracted: other }), {
+    ...unread,
+    ...readOnce,
+  })
+  assert.deepEqual(await post('result', { extracted: result }), {
+    replies: [],
+    decoded: true,
+    ...readOnce,
+  })
+  // A mention is still told why, and support leaves it to the decoder.
+  assert.deepEqual(
+    await post('mention', { extracted: other, mentions: ['bot'] }),
+    {
+      replies: [
+        'I could not extract a complete Test Media result. Please paste the copied text instead.',
+      ],
+      decoded: false,
+      ...readOnce,
+    }
+  )
+  // A result pasted as text is decoded from the text; nobody reads the image.
+  config.featureSmartDecoder = true
+  assert.deepEqual(
+    await post('pasted', {
+      extracted: other,
+      content: `My result:\n${result}`,
+    }),
+    { replies: [], decoded: true, downloads: 0, calls: 0 }
+  )
+})
+
 test('This Did Not Help pings the support role once per answer, only in support channels, and retries a failed ping', async (t) => {
   const store = openDatabase(':memory:')
   t.after(() => store.close())

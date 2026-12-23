@@ -3,7 +3,11 @@ import { commands } from '../../commands/support.js'
 import { escalate, feedbackRow, reserveQuestion } from './handlers.js'
 import { bugReportRow } from '../reports/discord.js'
 import { safeMessage } from '../../lib/http.js'
-import { findPaste } from '../testmedia/decoder.js'
+import {
+  findPaste,
+  isTestMediaText,
+  readScreenshot,
+} from '../testmedia/decoder.js'
 import { where } from '../../lib/logging.js'
 import { allowsScreenshot, inSupportChannel } from '../testmedia/scope.js'
 
@@ -17,11 +21,16 @@ export default {
   register(client, ctx) {
     client.on('messageCreate', async (message) => {
       if (ctx.reports?.byThread(message.channelId)) return
+      // The decoder's screenshot gate: it replies when the bot is mentioned or
+      // the image holds a Test Media result.
       if (
         allowsScreenshot(message, ctx.config, client.user?.id) &&
         message.attachments.some((attachment) =>
           attachment.contentType?.startsWith('image/')
-        )
+        ) &&
+        !isTestMediaText(message.content) &&
+        (message.mentions?.users?.has(client.user?.id) ||
+          (await readScreenshot(message, ctx).catch(() => null)))
       )
         return
       // A forum post's opening message shares the thread's id, so this answers
