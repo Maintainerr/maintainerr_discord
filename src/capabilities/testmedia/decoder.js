@@ -205,7 +205,7 @@ async function sendGuidance(parsed, channel, ctx) {
   const links = [
     ...new Set(
       ruleFields(parsed)
-        .map((field) => ctx.docs?.ruleLink(field))
+        .map((field) => ctx.docs.ruleLink(field))
         .filter(Boolean)
     ),
   ]

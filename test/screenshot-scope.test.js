@@ -90,6 +90,7 @@ test('channel pastes are decoded only in support channels and their forum posts'
       supportChannelIds: ['support'],
     },
     logger: { debug() {} },
+    docs: { ruleLink() {} },
   })
   const sent = []
   const paste = (channelId, parentId, thread) => ({
@@ -222,6 +223,7 @@ test('a screenshot in a support post is decoded only when it holds a Test Media 
     config,
     store,
     logger: { debug() {} },
+    docs: { ruleLink() {} },
     answer: async () => 'An answer.',
   }
   const listeners = [testmedia, support].map((capability) =>

@@ -46,11 +46,7 @@ export function classifyAttachment(attachment, maxBytes) {
   }
 }
 
-export async function downloadAttachment(
-  attachment,
-  maxBytes,
-  fetchFn = fetch
-) {
+export async function downloadAttachment(attachment, maxBytes) {
   const classification = classifyAttachment(attachment, maxBytes)
   if (classification.error) throw new AttachmentError(classification.error)
   const url = new URL(attachment.url)
@@ -59,7 +55,7 @@ export async function downloadAttachment(
     !['cdn.discordapp.com', 'media.discordapp.net'].includes(url.hostname)
   )
     throw new AttachmentError('Attachments must use Discord hosting.')
-  const response = await fetchFn(url, {
+  const response = await fetch(url, {
     redirect: 'error',
     signal: AbortSignal.timeout(15000),
   })
