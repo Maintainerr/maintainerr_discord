@@ -79,6 +79,137 @@ test('third report in an hour succeeds, fourth fails, cooldown and hour boundari
   assert.doesNotThrow(() => reports.create(reportInput(3600000)))
 })
 
+test('a report whose forum post fails is removed and frees its rate limit slot', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const store = openDatabase(':memory:')
+  t.after(() => store.close())
+  const serverError = () =>
+    Object.assign(new Error('Internal Server Error'), { status: 500 })
+  const posts = []
+  let postFails = true
+  const forum = {
+    id: 'forum',
+    type: ChannelType.GuildForum,
+    guildId: 'fake-guild',
+    threads: {
+      fetchActive: async () => ({ threads: new Collection() }),
+      fetchArchived: async () => ({
+        threads: new Collection(),
+        hasMore: false,
+      }),
+      create: async ({ name }) => {
+        if (postFails) {
+          postFails = false
+          throw serverError()
+        }
+        const post = {
+          id: `thread-${posts.length + 1}`,
+          name,
+          fetchStarterMessage: async () => ({ id: 'starter' }),
+          members: {
+            add: async (userId) => {
+              if (userId === 'other-user') throw serverError()
+            },
+          },
+          messages: { edit: async () => {} },
+        }
+        posts.push(post)
+        return post
+      },
+    },
+  }
+  const channels = new Map([
+    ['forum', forum],
+    [
+      'launcher',
+      {
+        guildId: 'fake-guild',
+        isTextBased: () => true,
+        messages: {
+          fetch: async (query) => {
+            if (typeof query === 'string')
+              throw Object.assign(new Error('Unknown Message'), { code: 10008 })
+            return new Collection()
+          },
+        },
+        send: async () => ({ id: 'launcher-message' }),
+      },
+    ],
+  ])
+  const start = async () => {
+    const discord = createReportDiscord(
+      {
+        channels: {
+          fetch: async (id) =>
+            channels.get(id) ?? posts.find((post) => post.id === id),
+        },
+      },
+      {
+        config: {
+          forumChannelId: 'forum',
+          launcherChannelId: 'launcher',
+          supportChannelIds: [],
+        },
+        store,
+        logger: { debug() {}, warn() {} },
+      }
+    )
+    await discord.ready()
+    return discord
+  }
+  const submit = async (discord, userId = 'fake-user') => {
+    let reply
+    await discord.interaction({
+      customId: 'report:create:bug',
+      guildId: 'fake-guild',
+      user: { id: userId },
+      isModalSubmit: () => true,
+      fields: { getTextInputValue: (key) => fields[key] },
+      async deferReply() {
+        this.deferred = true
+      },
+      editReply: async (message) => (reply = message.content),
+    })
+    return reply
+  }
+  const count = (table) =>
+    store.db.prepare(`SELECT count(*) AS count FROM ${table}`).get().count
+  const failed = 'The report action failed. Please try again in a moment.'
+  let discord = await start()
+  assert.equal(await submit(discord), failed)
+  assert.equal(count('reports'), 0)
+  assert.equal(count('submissions'), 0)
+  // No 30 second wait, and a restart does not post the failed report again.
+  assert.equal(
+    await submit(discord),
+    'Your report is open in <#thread-1>. Add images or text logs there, then choose Done or No Files.'
+  )
+  discord = await start()
+  assert.deepEqual(
+    posts.map((post) => post.id),
+    ['thread-1']
+  )
+  // Once its post is attached, a report that fails later stays and works.
+  assert.equal(await submit(discord, 'other-user'), failed)
+  assert.deepEqual(
+    store.db
+      .prepare('SELECT thread_id, state FROM reports ORDER BY thread_id')
+      .all()
+      .map((report) => `${report.thread_id} ${report.state}`),
+    ['thread-1 collecting', 'thread-2 collecting']
+  )
+  assert.equal(count('submissions'), 2)
+  // Both deletes are one transaction: a report that cannot go keeps its
+  // submission too.
+  const service = createReportService(store, {})
+  const kept = service.create({ ...reportInput(0), reporterId: 'third-user' })
+  store.db.exec(
+    "CREATE TEMP TRIGGER keep BEFORE DELETE ON reports BEGIN SELECT RAISE(ABORT, 'kept'); END"
+  )
+  assert.throws(() => service.discard(kept.id), { message: 'kept' })
+  assert.equal(count('submissions'), 3)
+})
+
 test('collecting report and redacted logs survive a restart', () => {
   const directory = mkdtempSync(join(tmpdir(), 'maintainerr-report-'))
   let store = openDatabase(join(directory, 'bot.sqlite'))
