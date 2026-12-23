@@ -34,6 +34,21 @@ const reportInput = (now) => ({
   fields,
   now,
 })
+const submit = async (discord, userId = 'fake-user') => {
+  let reply
+  await discord.interaction({
+    customId: 'report:create:bug',
+    guildId: 'fake-guild',
+    user: { id: userId },
+    isModalSubmit: () => true,
+    fields: { getTextInputValue: (key) => fields[key] },
+    async deferReply() {
+      this.deferred = true
+    },
+    editReply: async (message) => (reply = message.content),
+  })
+  return reply
+}
 
 test('redaction covers each support ecosystem and preserves surrounding text', () => {
   const cases = [
@@ -161,21 +176,6 @@ test('a report whose forum post fails is removed and frees its rate limit slot',
     )
     await discord.ready()
     return discord
-  }
-  const submit = async (discord, userId = 'fake-user') => {
-    let reply
-    await discord.interaction({
-      customId: 'report:create:bug',
-      guildId: 'fake-guild',
-      user: { id: userId },
-      isModalSubmit: () => true,
-      fields: { getTextInputValue: (key) => fields[key] },
-      async deferReply() {
-        this.deferred = true
-      },
-      editReply: async (message) => (reply = message.content),
-    })
-    return reply
   }
   const count = (table) =>
     store.db.prepare(`SELECT count(*) AS count FROM ${table}`).get().count
@@ -489,6 +489,136 @@ test('the launcher posts its embed without suppressing it', async (t) => {
   const embed = sent.embeds[0].toJSON()
   assert.equal(embed.title, 'Report a Bug')
   assert.ok(embed.fields.some((field) => field.value.includes('<#forum>')))
+})
+
+test('startup recovery leaves reports sent or cancelled meanwhile alone and remembers deleted posts by id', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const store = openDatabase(':memory:')
+  t.after(() => store.close())
+  // user-0 has an open report, user-1 and user-2 never got their post, and
+  // user-3's post is remembered as deleted. Older versions also wrote an
+  // entry under a null thread id.
+  const reports = createReportService(store, {})
+  const [open, , , gone] = ['user-0', 'user-1', 'user-2', 'user-3'].map(
+    (reporterId) => reports.create({ ...reportInput(0), reporterId })
+  )
+  reports.attachThread(open.id, 'thread-0', 'starter')
+  reports.attachThread(gone.id, 'thread-gone', 'starter')
+  store.setCursor('discord:deleted-thread:thread-gone', 'true')
+  store.setCursor('discord:deleted-thread:null', 'true')
+  t.mock.timers.tick(1000)
+  const unknownChannel = Object.assign(new Error('Unknown Channel'), {
+    code: 10003,
+  })
+  const post = (id, name) => {
+    const thread = {
+      id,
+      name,
+      archived: false,
+      setArchived: async (archived) => (thread.archived = archived),
+      fetchStarterMessage: async () => {
+        // Deleted before it could be attached.
+        if (id === 'thread-2') throw unknownChannel
+        return { id: 'starter' }
+      },
+      members: {
+        add: async () => {
+          // Deleted right after it was attached.
+          if (id === 'thread-1') throw unknownChannel
+          // Keeps a restore from archiving the thread again.
+          if (id === 'thread-0') throw new Error('Internal Server Error')
+        },
+      },
+      messages: { edit: async () => {} },
+    }
+    return thread
+  }
+  const openThread = post('thread-0', 'Invented title')
+  const posts = []
+  const memberPosting = Promise.withResolvers()
+  const memberPosted = Promise.withResolvers()
+  let creates = 0
+  const forum = {
+    id: 'forum',
+    type: ChannelType.GuildForum,
+    guildId: 'fake-guild',
+    threads: {
+      fetchActive: async () => ({ threads: new Collection() }),
+      fetchArchived: async () => ({
+        threads: new Collection(),
+        hasMore: false,
+      }),
+      create: async ({ name }) => {
+        // The first post is the member's, still being created while
+        // startup recovers the others.
+        if (++creates === 1) {
+          memberPosting.resolve()
+          await memberPosted.promise
+        }
+        posts.push(post(`thread-${posts.length + 1}`, name))
+        return posts.at(-1)
+      },
+    },
+  }
+  let discord
+  let submitting
+  const launcher = {
+    guildId: 'fake-guild',
+    isTextBased: () => true,
+    messages: { fetch: async () => new Collection() },
+    // While startup posts the launcher, a member sends the bug form and
+    // user-0 cancels their report, which archives its post.
+    send: async () => {
+      submitting = submit(discord, 'member')
+      reports.cancel(open.id, 'user-0')
+      openThread.archived = true
+      await memberPosting.promise
+      return { id: 'launcher-message' }
+    },
+  }
+  const fetched = []
+  discord = createReportDiscord(
+    {
+      channels: {
+        fetch: async (id) => {
+          fetched.push(id)
+          return (
+            { forum, launcher, 'thread-0': openThread }[id] ??
+            posts.find((thread) => thread.id === id)
+          )
+        },
+      },
+    },
+    {
+      config: {
+        forumChannelId: 'forum',
+        launcherChannelId: 'launcher',
+        supportChannelIds: [],
+      },
+      store,
+      logger: { debug() {}, warn() {} },
+    }
+  )
+  await discord.ready()
+  memberPosted.resolve()
+  // One post each for user-1, user-2 and the member, despite the null entry.
+  assert.equal(
+    await submitting,
+    'Your report is open in <#thread-3>. Add images or text logs there, then choose Done or No Files.'
+  )
+  assert.deepEqual(
+    posts.map((thread) => thread.id),
+    ['thread-1', 'thread-2', 'thread-3']
+  )
+  assert.equal(openThread.archived, true)
+  assert.equal(fetched.includes('thread-gone'), false)
+  // A post deleted after it was attached is remembered by its id; one
+  // deleted before leaves no entry, so the old null entry is untouched.
+  assert.equal(
+    store.getCursor('discord:deleted-thread:thread-1')?.cursor,
+    'true'
+  )
+  assert.equal(store.getCursor('discord:deleted-thread:null').updated_at, 0)
 })
 
 test('one failed report restore or a bad App key stops nothing else; a failed setup keeps sync off', async (t) => {
