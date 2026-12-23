@@ -207,8 +207,8 @@ export function createDocsIndex(store) {
 // on keywords and are never the right answer to a support question.
 const SKIPPED_DOCS = ['docs/api/', 'docs/API.md']
 
-export async function refreshDocs(index, config, fetchFn = fetch) {
-  const response = await fetchFn(
+export async function refreshDocs(index, config) {
+  const response = await fetch(
     `https://api.github.com/repos/${config.docsRepository}/git/trees/${encodeURIComponent(config.docsRef)}?recursive=1`,
     {
       headers: {
@@ -246,7 +246,7 @@ export async function refreshDocs(index, config, fetchFn = fetch) {
   if (index.source() === source && index.count()) return index.count()
   const chunks = []
   for (const file of files) {
-    const document = await fetchFn(
+    const document = await fetch(
       `https://raw.githubusercontent.com/${config.docsRepository}/${tree.sha}/${file.path}`,
       { signal: AbortSignal.timeout(15000), redirect: 'error' }
     )

@@ -51,19 +51,16 @@ test('failed corpus refresh preserves the previous persistent index', async (t) 
   index.replace(
     chunkDocument('# Existing\nWorking connection settings', 'docs/Existing.md')
   )
-  const fetchFn = async (url) =>
+  t.mock.method(globalThis, 'fetch', async (url) =>
     url.includes('/git/trees/')
       ? Response.json({
           sha: 'fake-sha',
           tree: [{ type: 'blob', path: 'docs/Rules.mdx' }],
         })
       : new Response('unavailable', { status: 503 })
+  )
   await assert.rejects(
-    refreshDocs(
-      index,
-      { docsRepository: 'fake/docs', docsRef: 'main' },
-      fetchFn
-    ),
+    refreshDocs(index, { docsRepository: 'fake/docs', docsRef: 'main' }),
     /503/
   )
   assert.equal(index.search('Working connection')[0].page, 'Existing')
@@ -96,7 +93,7 @@ test('a persisted unchanged tree skips downloads after reboot and a changed sha 
   let sha = 'fake-first-sha'
   let document = '# Rules\n## Last watched\nsw_lastWatched settings'
   const downloads = []
-  const fetchFn = async (url) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
     if (url.includes('/git/trees/'))
       return Response.json({
         sha,
@@ -104,20 +101,20 @@ test('a persisted unchanged tree skips downloads after reboot and a changed sha 
       })
     downloads.push(url)
     return new Response(document)
-  }
+  })
   let index = createDocsIndex(store)
-  const count = await refreshDocs(index, config, fetchFn)
+  const count = await refreshDocs(index, config)
   assert.equal(downloads.length, 1)
   assert.ok(downloads[0].includes('/fake-first-sha/'))
   store.close()
   store = openDatabase(join(path, 'bot.sqlite'))
   index = createDocsIndex(store)
-  assert.equal(await refreshDocs(index, config, fetchFn), count)
+  assert.equal(await refreshDocs(index, config), count)
   assert.equal(downloads.length, 1)
   assert.match(index.ruleLink('sw_lastWatched'), /#last-watched$/)
   sha = 'fake-second-sha'
   document = '# Rules\n## Playback date\nsw_lastWatched revised guidance'
-  await refreshDocs(index, config, fetchFn)
+  await refreshDocs(index, config)
   assert.equal(downloads.length, 2)
   assert.ok(downloads[1].includes('/fake-second-sha/'))
   assert.equal(index.search('revised')[0].heading, 'Playback date')
@@ -134,7 +131,7 @@ test('API reference pages are not indexed, and changing that rule forces a reind
     docsOrigin: 'https://docs.example.test',
   }
   const downloads = []
-  const fetchFn = async (url) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
     if (url.includes('/git/trees/'))
       return Response.json({
         sha: 'fake-sha',
@@ -146,7 +143,7 @@ test('API reference pages are not indexed, and changing that rule forces a reind
       })
     downloads.push(url.split('/').at(-1))
     return new Response('# Rules\n## Matching\nhow rules match')
-  }
+  })
   const index = createDocsIndex(store)
   // Built for the same docs commit before API pages were skipped.
   index.replace(
@@ -166,7 +163,7 @@ test('API reference pages are not indexed, and changing that rule forces a reind
       sha: 'fake-sha',
     })
   )
-  await refreshDocs(index, config, fetchFn)
+  await refreshDocs(index, config)
   assert.deepEqual(downloads, ['Rules.mdx'])
   assert.equal(index.search('stale').length, 0)
 })
