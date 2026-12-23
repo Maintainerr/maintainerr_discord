@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { generateKeyPairSync, verify } from 'node:crypto'
 import { openDatabase } from '../src/db.js'
 import { createReportService } from '../src/capabilities/reports/service.js'
-import { appJwt, createGitHub } from '../src/github/client.js'
+import { appJwt, createGitHub, GitHubError } from '../src/github/client.js'
 import { createBridge } from '../src/github/bridge.js'
 import { createDiscordRelay } from '../src/github/discord-relay.js'
 import { retryAfterMs } from '../src/lib/http.js'
@@ -286,6 +286,50 @@ test('Retry-After is read the same way for every client', () => {
   assert.equal(at(null), null)
 })
 
+test('a permissions 403 is not a rate limit, and rate limits wait as GitHub asks', async () => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const config = {
+    githubPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    githubAppId: '123',
+    githubInstallationId: '456',
+    githubRepository: 'Example/scratch',
+  }
+  const now = 1800000000000
+  const quota = {
+    'x-ratelimit-remaining': '4990',
+    'x-ratelimit-reset': String(now / 1000 + 3500),
+  }
+  const spent = { ...quota, 'x-ratelimit-remaining': '0' }
+  // The token exchange and an API request read each failure the same way.
+  for (const [status, headers, retryAt, message] of [
+    [403, quota, undefined, 'Resource not accessible by integration'],
+    [403, spent, now + 3500000],
+    [403, quota, now + 60000, 'You have exceeded a secondary rate limit.'],
+    [429, {}, now + 60000],
+    [429, quota, now + 60000],
+    [403, { ...quota, 'retry-after': '30' }, now + 30000],
+    [403, { ...spent, 'retry-after': '30' }, now + 30000],
+    // Only a 403 or a 429 can be a rate limit.
+    [503, { 'retry-after': '30' }, undefined, 'Upstream rate limit exceeded.'],
+  ])
+    for (const exchange of [true, false]) {
+      const client = createGitHub(config, {
+        now: () => now,
+        fetchFn: async (url) =>
+          url.endsWith('/access_tokens') && !exchange
+            ? Response.json({
+                token: 'fake-installation-token',
+                expires_at: new Date(now + 3600000).toISOString(),
+              })
+            : Response.json({ message }, { status, headers }),
+      })
+      await assert.rejects(
+        client.request('GET', '/repos/Example/scratch/issues'),
+        { status, retryAt }
+      )
+    }
+})
+
 test('unchanged poll makes one conditional request and closing and replying change both states', async (t) => {
   const env = setup(t)
   env.reports.requestPublish(env.report.id, {
@@ -419,40 +463,90 @@ test('unchanged poll makes one conditional request and closing and replying chan
   ])
 })
 
-test('a rate limit stops the rest of the claimed work until it expires', async (t) => {
-  const env = setup(t)
-  const second = env.reports.create({
-    guildId: 'scratch-guild',
-    reporterId: 'another-user',
-    category: 'bug',
-    fields,
-    now: 0,
-  })
-  env.reports.attachThread(second.id, 'another-thread', 'another-control')
-  env.reports.finish(second.id, 'another-user')
-  for (const report of [env.report, second])
-    env.reports.requestPublish(report.id, {
-      staff: true,
+test('only a rate limit stops the rest of the claimed work until it expires', async (t) => {
+  for (const [error, attempts] of [
+    [new GitHubError(429, Date.now() + 3600000), [1, 0]],
+    [new GitHubError(403, Date.now() + 3600000), [1, 0]],
+    // A permissions 403 fails only its own job.
+    [new GitHubError(403), [1, 1]],
+  ]) {
+    const env = setup(t)
+    const second = env.reports.create({
       guildId: 'scratch-guild',
+      reporterId: 'another-user',
+      category: 'bug',
+      fields,
+      now: 0,
     })
-  let calls = 0
-  env.github.list = async () => {
-    calls += 1
-    throw Object.assign(new Error('rate limited'), {
-      status: 429,
-      retryAt: Date.now() + 3600000,
-    })
+    env.reports.attachThread(second.id, 'another-thread', 'another-control')
+    env.reports.finish(second.id, 'another-user')
+    for (const report of [env.report, second])
+      env.reports.requestPublish(report.id, {
+        staff: true,
+        guildId: 'scratch-guild',
+      })
+    let calls = 0
+    env.github.list = async () => {
+      calls += 1
+      throw error
+    }
+    await env.bridge().runJobs()
+    assert.equal(calls, attempts[0] + attempts[1])
+    // An unclaimed job keeps all of its attempts.
+    assert.deepEqual(
+      env.store.db
+        .prepare('SELECT attempts FROM jobs ORDER BY id')
+        .all()
+        .map((job) => job.attempts),
+      attempts
+    )
   }
-  await env.bridge().runJobs()
-  assert.equal(calls, 1)
-  // The second job was never claimed, so it keeps all of its attempts.
-  assert.deepEqual(
-    env.store.db
-      .prepare('SELECT attempts FROM jobs ORDER BY id')
-      .all()
-      .map((job) => job.attempts),
-    [1, 0]
-  )
+})
+
+test('a rate-limited poll waits quietly and a failing poll warns once per outage', async (t) => {
+  const env = setup(t)
+  let clock = Date.now()
+  const warnings = []
+  const bridge = createBridge({
+    store: env.store,
+    github: env.github,
+    relay: env.relay,
+    logger: { debug() {}, warn: (message) => warnings.push(message) },
+    now: () => clock,
+  })
+  const request = env.github.request
+  let fail
+  let polls = 0
+  env.github.request = async (...args) => {
+    polls += 1
+    if (fail) throw fail()
+    return request(...args)
+  }
+  // start() runs one tick at once and stop() waits for it.
+  const tick = async (ms) => {
+    clock += ms
+    bridge.start()
+    await bridge.stop()
+  }
+  for (const status of [429, 403]) {
+    fail = () => new GitHubError(status, clock + 120000)
+    await tick(120000)
+    await tick(60000)
+  }
+  assert.equal(polls, 2, 'nothing is sent before a rate limit expires')
+  assert.deepEqual(warnings, [])
+  fail = () => new GitHubError(403)
+  await tick(60000)
+  // Jobs run between polls, but only a successful poll ends the outage.
+  await tick(5000)
+  await tick(60000)
+  assert.equal(polls, 4)
+  assert.equal(warnings.length, 1)
+  fail = null
+  await tick(60000)
+  fail = () => new GitHubError(403)
+  await tick(60000)
+  assert.equal(warnings.length, 2)
 })
 
 test('a deleted report thread exhausts the job once and staff receive exactly one notice across restart', async (t) => {

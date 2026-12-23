@@ -18,6 +18,28 @@ export class GitHubError extends Error {
   }
 }
 
+// GitHub signals a rate limit with a 429 or a 403, and a secondary limit can be
+// a 403 that only its message identifies. Only a rate limit carries retryAt, so
+// a permissions 403 fails like any other error.
+async function responseError(response, now) {
+  const after = retryAfterMs(response.headers, now)
+  const spent = response.headers.get('x-ratelimit-remaining') === '0'
+  let limited =
+    response.status === 429 ||
+    (response.status === 403 && (after !== null || spent))
+  if (response.status === 403 && !limited) {
+    const body = await response.json().catch(() => null)
+    limited = String(body?.message).includes('rate limit')
+  } else await response.body?.cancel()
+  if (!limited) return new GitHubError(response.status)
+  // GitHub's order: Retry-After, the reset once the quota is spent, else 60 s.
+  const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000
+  return new GitHubError(
+    response.status,
+    after === null ? (spent && reset) || now + 60000 : now + after
+  )
+}
+
 export function createGitHub(
   config,
   { fetchFn = fetch, now = Date.now, wait = sleep } = {}
@@ -46,7 +68,7 @@ export function createGitHub(
             },
           }
         )
-        if (!response.ok) throw new GitHubError(response.status)
+        if (!response.ok) throw await responseError(response, now())
         const data = await response.json()
         if (
           typeof data.token !== 'string' ||
@@ -93,12 +115,7 @@ export function createGitHub(
           }
         if (!response.ok) {
           if (response.status === 401) cached = null
-          const after = retryAfterMs(response.headers, now())
-          const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000
-          const retryAt =
-            after === null ? reset || now() + 60000 : now() + after
-          await response.body?.cancel()
-          throw new GitHubError(response.status, retryAt)
+          throw await responseError(response, now())
         }
         const link = response.headers
           .get('link')

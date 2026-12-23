@@ -39,6 +39,8 @@ export function createBridge({ store, github, relay, logger, now = Date.now }) {
   }
   // A refused Discord update is retried every poll, so it warns once per outage.
   let refusalLogged = false
+  // A failed sync is retried every tick, so it warns once until a poll succeeds.
+  let failureLogged = false
   // Repository-relative history cannot safely be reassigned to a different target.
   let mismatchLogged = false
   const repositoryChanged = () => {
@@ -287,8 +289,7 @@ export function createBridge({ store, github, relay, logger, now = Date.now }) {
           else throw new Error(`Unknown job kind: ${job.kind}`)
           store.complete(job, now())
         } catch (err) {
-          if (err.status === 403 || err.status === 429)
-            blockedUntil = Math.max(blockedUntil, err.retryAt || now() + 60000)
+          if (err.retryAt) blockedUntil = Math.max(blockedUntil, err.retryAt)
           const retried = store.retry(job, redactSecrets(err.message), {
             now: now(),
             baseDelayMs: Math.max(1000, blockedUntil - now()),
@@ -304,7 +305,7 @@ export function createBridge({ store, github, relay, logger, now = Date.now }) {
         if (!notice) {
           store.setCursor(key, 'pending', null, now())
           logger.warn(
-            `Job ${job.id} stopped after ${job.attempts} attempts. Staff must check the report and service permissions:`
+            `Job ${job.id} stopped after ${job.attempts} attempts. Staff must check the report and service permissions.`
           )
           logger.debug(`Job ${job.id} failed:`, job.last_error)
         }
@@ -331,14 +332,17 @@ export function createBridge({ store, github, relay, logger, now = Date.now }) {
           if (now() >= nextPoll && now() >= blockedUntil) {
             nextPoll = now() + 60000
             await bridge.poll()
+            failureLogged = false
           }
         })()
           .catch((err) => {
-            if (err.status === 403 || err.status === 429)
-              blockedUntil = err.retryAt || now() + 60000
-            logger.warn(
-              'GitHub sync failed. Check the App configuration and permissions.'
-            )
+            if (err.retryAt) blockedUntil = err.retryAt
+            else if (!failureLogged) {
+              failureLogged = true
+              logger.warn(
+                'GitHub sync failed. Check the App configuration and permissions.'
+              )
+            }
             logger.debug(describeError(err))
           })
           .finally(() => {
