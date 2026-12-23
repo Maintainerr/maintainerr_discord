@@ -1,4 +1,8 @@
+import { isDigits } from './lib/http.js'
+
 export const LOG_LEVELS = ['debug', 'info', 'warn', 'error', 'silent']
+const isDiscordId = (value) =>
+  value.length >= 17 && value.length <= 20 && isDigits(value)
 
 export function readConfig(env = process.env) {
   const config = {
@@ -50,7 +54,7 @@ export function readConfig(env = process.env) {
     const value = env[variable]?.trim() || String(fallback)
     config[key] = Number(value)
     if (
-      !/^\d+$/.test(value) ||
+      !isDigits(value) ||
       !Number.isSafeInteger(config[key]) ||
       config[key] < 1
     ) {
@@ -64,7 +68,7 @@ export function readConfig(env = process.env) {
     )
   }
 
-  if (config.discordGuildId && !/^\d{17,20}$/.test(config.discordGuildId)) {
+  if (config.discordGuildId && !isDiscordId(config.discordGuildId)) {
     errors.push('DISCORD_GUILD_ID must be a Discord ID of 17 to 20 digits.')
   }
 
@@ -77,7 +81,7 @@ export function readConfig(env = process.env) {
     ['launcherChannelId', 'DISCORD_LAUNCHER_CHANNEL_ID'],
     ['staffRoleId', 'DISCORD_STAFF_ROLE_ID'],
   ]) {
-    if (config[key] && !/^\d{17,20}$/.test(config[key]))
+    if (config[key] && !isDiscordId(config[key]))
       errors.push(`${variable} must be a Discord ID of 17 to 20 digits.`)
     if (config.featureReports && !config[key])
       errors.push(`${variable} is required when FEATURE_REPORTS is enabled.`)
@@ -87,7 +91,7 @@ export function readConfig(env = process.env) {
     ['welcomeRoleId', 'DISCORD_WELCOME_ROLE_ID'],
     ['supportRoleId', 'DISCORD_SUPPORT_ROLE_ID'],
   ])
-    if (config[key] && !/^\d{17,20}$/.test(config[key]))
+    if (config[key] && !isDiscordId(config[key]))
       errors.push(`${variable} must be a Discord ID of 17 to 20 digits.`)
   if (config.welcomeRoleId && config.welcomeRoleId === config.staffRoleId)
     errors.push(
@@ -97,7 +101,7 @@ export function readConfig(env = process.env) {
     errors.push(
       'DISCORD_WELCOME_CHANNEL_ID is required when FEATURE_WELCOME is enabled.'
     )
-  if (config.supportChannelIds.some((id) => !/^\d{17,20}$/.test(id)))
+  if (config.supportChannelIds.some((id) => !isDiscordId(id)))
     errors.push(
       'DISCORD_SUPPORT_CHANNEL_IDS must be a comma-separated list of Discord IDs.'
     )
@@ -140,7 +144,7 @@ export function readConfig(env = process.env) {
     ['githubAppId', 'GITHUB_APP_ID'],
     ['githubInstallationId', 'GITHUB_INSTALLATION_ID'],
   ]) {
-    if (config[key] && !/^\d+$/.test(config[key]))
+    if (config[key] && !isDigits(config[key]))
       errors.push(`${variable} must be numeric.`)
   }
   for (const [key, variable] of [

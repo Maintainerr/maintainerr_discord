@@ -235,7 +235,18 @@ test('comment markers recover a crashed relay and bot comments never bounce back
       .get().count,
     0
   )
-  assert.ok(hasMarker('-# maintainerr-discord:github:55:0'))
+  for (const [body, marked] of [
+    ['-# maintainerr-discord:github:55:0', true],
+    ['Relayed reply\n-# maintainerr-discord:github:55:1', true],
+    // Mid-line text is not a marker, so the reply is still relayed.
+    ['See -# maintainerr-discord:github:55:1', false],
+    ['<!--\n  maintainerr-discord:message:7 -->\nRelayed reply', true],
+    ['maintainerr-discord:message:7', false],
+    ['<!-- note --> maintainerr-discord:message:7', false],
+    ['<!-- note -->\n<!-- maintainerr-discord:report:7 -->', true],
+    [null, false],
+  ])
+    assert.equal(hasMarker(body), marked, String(body))
 })
 
 test('user text cannot impersonate a bot-owned idempotency marker', () => {
@@ -283,6 +294,7 @@ test('Retry-After is read the same way for every client', () => {
   assert.equal(at(new Date(now + 30000).toUTCString()), 30000)
   assert.equal(at(new Date(now - 30000).toUTCString()), 0, 'past dates clamp')
   assert.equal(at('soon'), null)
+  assert.equal(at('1e3'), null, 'delay-seconds are digits only')
   assert.equal(at(null), null)
 })
 
