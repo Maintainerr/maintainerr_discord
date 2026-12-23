@@ -46,6 +46,9 @@ const row = (...buttons) => new ActionRowBuilder().addComponents(...buttons)
 export const bugReportRow = () => row(button('report:bug', 'Report a Bug'))
 
 export function reportControls(report) {
+  const staff = button(`report:staff:${report.id}`, 'Staff Actions')
+  // Staff publish again from here after the publish job stops retrying.
+  if (report.state === 'publishing') return [row(staff)]
   if (!['collecting', 'ready'].includes(report.state)) return []
   const buttons =
     report.state === 'collecting'
@@ -57,7 +60,7 @@ export function reportControls(report) {
   buttons.push(
     button(`report:edit:${report.id}`, 'Edit'),
     button(`report:cancel:${report.id}`, 'Cancel'),
-    button(`report:staff:${report.id}`, 'Staff Actions')
+    staff
   )
   return [row(...buttons)]
 }
