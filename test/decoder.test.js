@@ -57,6 +57,33 @@ test('the same channel and DM paste produces identical breakdowns and guidance',
   assert.deepEqual(channel, dm)
 })
 
+test('model guidance names Seerr and keeps legacy links intact', async () => {
+  const sent = []
+  await handleDM(
+    {
+      content: JSON.stringify(payload([section([rule()])])),
+      channel: { send: async (message) => sent.push(message) },
+      reply: async (message) => sent.push(message),
+    },
+    {
+      config: { featureSmartDecoder: true },
+      docs: {
+        ruleLink: () => 'https://docs.example.test/rules/#rating',
+        search: () => [],
+      },
+      provider: {
+        complete: async () =>
+          'Check the Overseerr or Jellyseerr connection: https://docs.example.test/overseerr/',
+      },
+    }
+  )
+  assert.equal(
+    sent.find((message) => message.content?.startsWith('**Likely Fix**'))
+      ?.content,
+    '**Likely Fix**\n- Check the Seerr or Seerr connection: https://docs.example.test/overseerr/\n\n**Rule Documentation**\nhttps://docs.example.test/rules/#rating'
+  )
+})
+
 test('a paste after a sentence, inside a code fence or in an attached file is still found', async () => {
   const paste = JSON.stringify(payload([section([rule()])]))
   assert.ok(
