@@ -2,10 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Client, GatewayIntentBits, Partials, Status } from 'discord.js'
 import { gatewayIntents } from '../src/capabilities/index.js'
-import welcome, {
-  GUIDE_URL,
-  welcomeText,
-} from '../src/capabilities/welcome/index.js'
+import welcome, { GUIDE_URL } from '../src/capabilities/welcome/index.js'
 
 test('the privileged member intent is requested only while welcome is on', () => {
   const members = GatewayIntentBits.GuildMembers
@@ -16,26 +13,25 @@ test('the privileged member intent is requested only while welcome is on', () =>
 test('a new member is greeted once, and only they are mentioned', async () => {
   const handlers = {}
   const sent = []
-  welcome.register(
-    {
-      on: (event, fn) => (handlers[event] = fn),
-      channels: {
-        fetch: async () => ({
-          guildId: 'guild',
-          send: async (message) => sent.push(message),
-        }),
-      },
+  const client = {
+    on: (event, fn) => (handlers[event] = fn),
+    channels: {
+      fetch: async () => ({
+        guildId: 'guild',
+        send: async (message) => sent.push(message),
+      }),
     },
-    {
-      config: {
-        featureSupport: true,
-        featureSmartDecoder: true,
-        welcomeChannelId: 'welcome',
-        supportChannelIds: ['support', 'rule-help'],
-      },
-      logger: { debug() {}, warn() {} },
-    }
-  )
+  }
+  const logger = { debug() {}, warn() {} }
+  welcome.register(client, {
+    config: {
+      featureSupport: true,
+      featureSmartDecoder: true,
+      welcomeChannelId: 'welcome',
+      supportChannelIds: ['support', 'rule-help'],
+    },
+    logger,
+  })
   const member = (id, guild, bot = false) => ({
     id,
     user: { bot, tag: id },
@@ -60,11 +56,14 @@ test('a new member is greeted once, and only they are mentioned', async () => {
     '/help',
     GUIDE_URL,
   ])
-    assert.ok(sent[0].content.includes(part), part) // Without support or the decoder, neither /ask nor paste decoding is offered.
-  const plain = welcomeText(member('newcomer', 'guild'), {
-    supportChannelIds: ['support'],
+    assert.ok(sent[0].content.includes(part), part)
+  // Without support or the decoder, neither /ask nor paste decoding is offered.
+  welcome.register(client, {
+    config: { welcomeChannelId: 'welcome', supportChannelIds: ['support'] },
+    logger,
   })
-  assert.doesNotMatch(plain, /\/ask|Paste your Test Media/)
+  await handlers.guildMemberAdd(member('newcomer', 'guild'))
+  assert.doesNotMatch(sent[1].content, /\/ask|Paste your Test Media/)
 })
 
 test('new members get the welcome role once they have accepted the rules', async () => {

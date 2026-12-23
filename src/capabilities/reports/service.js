@@ -221,19 +221,15 @@ export function createReportService(store, config) {
           ? `\n\nFiles: https://discord.com/channels/${report.guild_id}/${report.thread_id}/${message.id}`
           : '')
       if (!body.trim()) return
-      db.prepare(
-        `INSERT INTO jobs (kind, payload, dedupe_key, available_at, created_at) VALUES ('comment', ?, ?, ?, ?)
-        ON CONFLICT(dedupe_key) DO NOTHING`
-      ).run(
-        JSON.stringify({
+      store.enqueue(
+        'comment',
+        {
           reportId: report.id,
           messageId: message.id,
           author: redactSecrets(message.author.username),
           body,
-        }),
-        `comment:${message.id}`,
-        Date.now(),
-        Date.now()
+        },
+        { dedupeKey: `comment:${message.id}`, ignoreDuplicate: true }
       )
     },
   }

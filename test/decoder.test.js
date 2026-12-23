@@ -85,7 +85,7 @@ test('model guidance names Seerr and keeps legacy links intact', async () => {
   )
 })
 
-test('a paste after a sentence, inside a code fence or in an attached file is still found', async () => {
+test('a paste after a sentence, inside a code fence or in an attached file is still found', async (t) => {
   const paste = JSON.stringify(payload([section([rule()])]))
   assert.ok(
     isTestMediaText(`I have a rule that gives me this result:\n\n${paste}`)
@@ -112,6 +112,10 @@ test('a paste after a sentence, inside a code fence or in an attached file is st
 
   // Discord turns a long paste into message.txt and leaves the message empty.
   let downloads = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    downloads += 1
+    return new Response(paste)
+  })
   const message = {
     content: '',
     attachments: [
@@ -126,10 +130,6 @@ test('a paste after a sentence, inside a code fence or in an attached file is st
   const ctx = {
     config: { attachmentMaxBytes: 1048576 },
     logger: { debug() {} },
-    fetch: async () => {
-      downloads += 1
-      return new Response(paste)
-    },
   }
   assert.deepEqual(
     await Promise.all([findPaste(message, ctx), findPaste(message, ctx)]),

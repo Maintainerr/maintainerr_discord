@@ -18,7 +18,7 @@ export function supportLines(config) {
   ]
 }
 
-export function welcomeText(member, config) {
+function welcomeText(member, config) {
   const lines = [`Welcome to Maintainerr, <@${member.id}>!`, '']
   if (member.guild.rulesChannelId)
     lines.push(`- Start with <#${member.guild.rulesChannelId}>.`)

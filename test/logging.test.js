@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { redactTokens } from '../src/lib/redaction.js'
+import { redactSecrets } from '../src/lib/redaction.js'
 import { createLogger, describeError } from '../src/lib/logging.js'
 
 test('redacts Discord REST tokens while preserving diagnostic URL context', () => {
@@ -9,9 +9,10 @@ test('redacts Discord REST tokens while preserving diagnostic URL context', () =
       'POST https://discord.com/api/v10/interactions/123456789012345678/fake.token-123/callback',
       'POST https://discord.com/api/v10/interactions/123456789012345678/[redacted]/callback',
     ],
+    // A whole Discord webhook URL is removed, so this one is a bare path.
     [
-      'PATCH https://discord.com/api/v10/webhooks/123456789012345678/fake_token-456/messages/@original?wait=true#response',
-      'PATCH https://discord.com/api/v10/webhooks/123456789012345678/[redacted]/messages/@original?wait=true#response',
+      'PATCH /api/v10/webhooks/123456789012345678/fake_token-456/messages/@original?wait=true#response',
+      'PATCH /api/v10/webhooks/123456789012345678/[redacted]/messages/@original?wait=true#response',
     ],
     [
       '/interactions/1/fakeToken /webhooks/12345678901234567890/otherToken',
@@ -21,7 +22,7 @@ test('redacts Discord REST tokens while preserving diagnostic URL context', () =
   ]
 
   for (const [input, expected] of cases) {
-    assert.equal(redactTokens(input), expected)
+    assert.equal(redactSecrets(input), expected)
   }
 })
 

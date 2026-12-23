@@ -8,7 +8,7 @@ import { redactSecrets } from '../lib/redaction.js'
 import { describeError } from '../lib/logging.js'
 import { MAX_JOB_ATTEMPTS } from '../db.js'
 
-export function issueBody(report, attachments) {
+function issueBody(report, attachments) {
   const fields = JSON.parse(report.fields)
   return `${reportMarker(report.id)}\n${redactSecrets(
     [

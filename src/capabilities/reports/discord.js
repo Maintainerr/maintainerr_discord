@@ -45,7 +45,7 @@ const row = (...buttons) => new ActionRowBuilder().addComponents(...buttons)
 // Offered where an answer did not help, so a bug can skip the category step.
 export const bugReportRow = () => row(button('report:bug', 'Report a Bug'))
 
-export function reportControls(report) {
+function reportControls(report) {
   const staff = button(`report:staff:${report.id}`, 'Staff Actions')
   // Staff publish again from here after the publish job stops retrying.
   if (report.state === 'publishing') return [row(staff)]
@@ -71,7 +71,7 @@ const reportFields = (report) => ({
   ...JSON.parse(report.fields),
 })
 
-export function reportSummary(report) {
+function reportSummary(report) {
   const fields = reportFields(report)
   return `**Bug Report**\nState: ${report.state}\n\n${Object.entries(
     fieldLabels
@@ -151,8 +151,7 @@ export function createReportDiscord(client, ctx) {
         ...safeMessage(reportSummary(report)),
         components: reportControls(report),
       })
-    if (['cancelled', 'resolved'].includes(report.state))
-      await thread.setArchived(true)
+    if (report.state === 'cancelled') await thread.setArchived(true)
   }
   async function ensureThread(report) {
     if (report.thread_id) {

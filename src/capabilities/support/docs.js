@@ -82,7 +82,7 @@ export function chunkDocument(
   return chunks
 }
 
-export function buildRuleMap(chunks) {
+function buildRuleMap(chunks) {
   const rules = chunks.filter(
     (chunk) =>
       chunk.source_path === 'Rules.mdx' ||

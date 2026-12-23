@@ -124,6 +124,10 @@ test('support answers each forum post once, using its title, and leaves pastes t
     attachmentMaxBytes: 1048576,
   }
   let downloads = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    downloads += 1
+    return new Response(paste)
+  })
   const onMessage = capture(support.register, {
     config,
     store,
@@ -131,10 +135,6 @@ test('support answers each forum post once, using its title, and leaves pastes t
     answer: async (question) => {
       asked.push(question)
       return 'An answer.'
-    },
-    fetch: async () => {
-      downloads += 1
-      return new Response(paste)
     },
   })
   const answered = []
@@ -227,6 +227,12 @@ test('a screenshot in a support post is decoded only when it holds a Test Media 
   const listeners = [testmedia, support].map((capability) =>
     capture(capability.register, ctx)
   )
+  let used
+  // A PNG signature is all the download checks.
+  t.mock.method(globalThis, 'fetch', async () => {
+    used.downloads += 1
+    return new Response(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+  })
   // Each post has its own author, so the cooldown cannot hide an answer.
   const post = async (
     id,
@@ -236,12 +242,7 @@ test('a screenshot in a support post is decoded only when it holds a Test Media 
       content = 'Sonarr says the root folder is missing, see screenshot.',
     } = {}
   ) => {
-    const used = { downloads: 0, calls: 0 }
-    // A PNG signature is all the download checks.
-    ctx.fetch = async () => {
-      used.downloads += 1
-      return new Response(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-    }
+    used = { downloads: 0, calls: 0 }
     ctx.provider = extracted && {
       vision: true,
       complete: async () => {

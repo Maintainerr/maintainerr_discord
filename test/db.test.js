@@ -10,12 +10,14 @@ const JOB_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 
 test('schema is idempotent and SQLite enables the required pragmas', (t) => {
   const path = mkdtempSync(join(tmpdir(), 'maintainerr-db-'))
-  const store = openDatabase(join(path, 'bot.sqlite'))
+  let store
   t.after(() => {
-    store.close()
+    store?.close()
     rmSync(path, { recursive: true })
   })
-  store.applySchema()
+  // Reopening runs the schema again on the existing file.
+  openDatabase(join(path, 'bot.sqlite')).close()
+  store = openDatabase(join(path, 'bot.sqlite'))
   assert.equal(
     store.db.prepare('PRAGMA journal_mode').get().journal_mode,
     'wal'
