@@ -12,7 +12,7 @@ import {
 } from 'discord.js'
 import { createReportService, ReportError, FIELD_LIMITS } from './service.js'
 import { safeMessage } from '../../lib/http.js'
-import { downloadAttachment } from '../../lib/attachments.js'
+import { downloadAttachment, AttachmentError } from '../../lib/attachments.js'
 import { describeError } from '../../lib/logging.js'
 import { supportChannels } from '../welcome/index.js'
 
@@ -467,14 +467,28 @@ export function createReportDiscord(client, ctx) {
             content: message.content,
             url: message.url,
           })
+      } catch (err) {
+        const shown =
+          err instanceof ReportError || err instanceof AttachmentError
+        if (!shown)
+          ctx.logger.debug(
+            `Report ${report.id} could not save a file:`,
+            describeError(err)
+          )
         await message.reply(
           safeMessage(
-            'Saved to the report. Choose Done when you have finished adding files.'
+            shown
+              ? err.message
+              : 'The file could not be saved. Please try again in a moment.'
           )
         )
-      } catch (err) {
-        await message.reply(safeMessage(err.message))
+        return
       }
+      await message.reply(
+        safeMessage(
+          'Saved to the report. Choose Done when you have finished adding files.'
+        )
+      )
     },
   }
 }
