@@ -114,6 +114,22 @@ function formatFieldValue(rule, side) {
   return formatValue(value).replace(/^"(.*)"$/, '$1')
 }
 
+// A field is named "App - Property", a custom value only by its type.
+function describeSecondOperand(rule) {
+  return String(rule.secondValueName ?? '').includes(' - ')
+    ? getDisplayLabel(rule.secondValueName)
+    : formatFieldValue(rule, 'second')
+}
+
+// Against a date, in_last and in_next match between that date and the time of the test.
+function describeCondition(rule, operand) {
+  if (typeof rule.secondValue === 'string' && ISO_DATE_RE.test(rule.secondValue)) {
+    if (rule.action === 'in_last') return `is between ${operand} and the time of the test`
+    if (rule.action === 'in_next') return `is between the time of the test and ${operand}`
+  }
+  return `${formatAction(rule.action)} ${operand}`
+}
+
 function countOf(value) {
   if (Array.isArray(value)) return value.length
   if (typeof value === 'number' && Number.isFinite(value)) return value
@@ -144,7 +160,7 @@ function describeWhy(rule) {
     }
   }
 
-  return `${firstLabel} ${formatAction(rule.action)} ${secondValue}: ${
+  return `${firstLabel} ${describeCondition(rule, secondValue)}: ${
     rule.result ? 'condition met' : 'condition not met'
   }.`
 }
@@ -168,7 +184,7 @@ function describeExpectation(rule) {
     return `${firstLabel} ${formatAction(rule.action)}.`
   }
 
-  return `${firstLabel} ${formatAction(rule.action)} ${secondLabel}.`
+  return `${firstLabel} ${describeCondition(rule, describeSecondOperand(rule))}.`
 }
 
 function summarizeFailedSections(sections) {
@@ -252,9 +268,10 @@ function createRuleDetails(rule) {
   return {
     summary: UNARY_ACTIONS.has(rule.action)
       ? `${getDisplayLabel(rule.firstValueName)} ${formatAction(rule.action)}`
-      : `${getDisplayLabel(rule.firstValueName)} ${formatAction(
-          rule.action
-        )} ${getDisplayLabel(rule.secondValueName)}`,
+      : `${getDisplayLabel(rule.firstValueName)} ${describeCondition(
+          rule,
+          describeSecondOperand(rule)
+        )}`,
     expectation: describeExpectation(rule),
     result: rule.result ? 'Passed' : 'Failed',
     why: describeWhy(rule),

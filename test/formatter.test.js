@@ -141,6 +141,52 @@ test('unary actions drop the missing second operand from the summary', () => {
   assert.equal(detail.values.length, 1, 'no second value row for a unary action')
 })
 
+test('the summary names a field but shows a custom value itself', () => {
+  const cutoff = {
+    action: 'before',
+    firstValueName: 'Plex - Date added',
+    secondValue: '2026-09-24T09:47:00.000Z',
+  }
+
+  assert.equal(
+    one({ ...cutoff, secondValueName: 'custom_days' }).summary,
+    'Date added is before 2026-09-24 09:47 UTC'
+  )
+  assert.equal(
+    one({ ...cutoff, secondValueName: 'Plex - Release date' }).summary,
+    'Date added is before Release date'
+  )
+  assert.equal(one({ action: 'equals' }).summary, 'Rating equals 3')
+})
+
+test('in_last and in_next against a date read as a range from the time of the test', () => {
+  const dated = (action, secondValue, overrides) =>
+    one({
+      action,
+      firstValueName: 'Plex - Release date',
+      secondValueName: 'custom_days',
+      secondValue,
+      ...overrides,
+    })
+
+  const range = 'Release date is between 2026-11-23 09:47 UTC and the time of the test'
+  const last = dated('in_last', '2026-11-23T09:47:00.000Z')
+  assert.equal(last.summary, range)
+  assert.equal(last.expectation, `${range}.`)
+  assert.equal(last.why, `${range}: condition met.`)
+
+  assert.equal(
+    dated('in_next', '2027-01-22T09:47:00.000Z').summary,
+    'Release date is between the time of the test and 2027-01-22 09:47 UTC'
+  )
+
+  // Older app versions sent seconds when the media had no date.
+  assert.equal(
+    dated('in_last', 2592000, { firstValue: null, result: false }).summary,
+    'Release date is within the last 30 days'
+  )
+})
+
 test('an action the server adds later still renders readably', () => {
   const detail = one({ action: 'some_new_action', firstValue: 1, secondValue: 2, result: true })
   assert.match(detail.summary, /some new action/)
