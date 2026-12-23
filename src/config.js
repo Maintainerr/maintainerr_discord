@@ -105,10 +105,13 @@ export function readConfig(env = process.env) {
     errors.push(
       'GITHUB_REPOSITORY is required when FEATURE_REPORTS is enabled. There is no default: name the repository that issues should be opened in.'
     )
-  for (const key of ['githubRepository', 'docsRepository']) {
+  for (const [key, variable] of [
+    ['githubRepository', 'GITHUB_REPOSITORY'],
+    ['docsRepository', 'DOCS_REPOSITORY'],
+  ]) {
     if (!config[key]) continue
     if (!/^[\w.-]+\/[\w.-]+$/.test(config[key]))
-      errors.push(`${key} must have owner/name format.`)
+      errors.push(`${variable} must have owner/name format.`)
   }
   config.githubEnabled =
     config.featureReports &&
@@ -133,11 +136,17 @@ export function readConfig(env = process.env) {
       'GITHUB_APP_ID, GITHUB_INSTALLATION_ID and GITHUB_PRIVATE_KEY must be configured together.'
     )
   }
-  for (const key of ['githubAppId', 'githubInstallationId']) {
+  for (const [key, variable] of [
+    ['githubAppId', 'GITHUB_APP_ID'],
+    ['githubInstallationId', 'GITHUB_INSTALLATION_ID'],
+  ]) {
     if (config[key] && !/^\d+$/.test(config[key]))
-      errors.push(`${key} must be numeric.`)
+      errors.push(`${variable} must be numeric.`)
   }
-  for (const key of ['llmBaseUrl', 'docsOrigin']) {
+  for (const [key, variable] of [
+    ['llmBaseUrl', 'LLM_BASE_URL'],
+    ['docsOrigin', 'DOCS_ORIGIN'],
+  ]) {
     if (!config[key]) continue
     try {
       const url = new URL(config[key])
@@ -148,7 +157,9 @@ export function readConfig(env = process.env) {
       )
         throw new Error()
     } catch {
-      errors.push(`${key} must be an HTTP or HTTPS URL without credentials.`)
+      errors.push(
+        `${variable} must be an HTTP or HTTPS URL without credentials.`
+      )
     }
   }
   if (config.llmBaseUrl && !config.llmModel)
