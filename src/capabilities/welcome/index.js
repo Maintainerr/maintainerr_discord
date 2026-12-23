@@ -55,6 +55,25 @@ export default {
         ctx.logger.debug(describeError(err))
       }
     }
+    // An uncached member's update never reaches guildMemberUpdate, and
+    // discord.js replaces a guild's member cache whenever the guild becomes
+    // available: at startup and on every new gateway session.
+    let latest = 0
+    client.on('guildAvailable', async (guild) => {
+      if (!guild.roles.cache.has(ctx.config.welcomeRoleId)) return
+      const load = ++latest
+      try {
+        const members = await guild.members.fetch()
+        ctx.logger.debug(`[welcome] ${members.size} members loaded`)
+      } catch (err) {
+        // A load cut off by a new session is replaced by that session's own.
+        if (load === latest)
+          ctx.logger.warn(
+            'Loading members for the welcome role failed. Members who accept the rules before the next restart may not get the role.'
+          )
+        ctx.logger.debug(describeError(err))
+      }
+    })
     // Pending members have not accepted the server rules yet, so the role
     // waits until they do.
     client.on('guildMemberUpdate', async (old, member) => {
