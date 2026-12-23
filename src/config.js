@@ -1,6 +1,6 @@
 import { isDigits } from './lib/http.js'
 
-export const LOG_LEVELS = ['debug', 'info', 'warn', 'error', 'silent']
+const LOG_LEVELS = ['debug', 'info', 'warn', 'error', 'silent']
 const isDiscordId = (value) =>
   value.length >= 17 && value.length <= 20 && isDigits(value)
 

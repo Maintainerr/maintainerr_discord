@@ -2,7 +2,7 @@ import { retryAfterMs } from '../lib/http.js'
 import { createPrivateKey, sign } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-export function appJwt(appId, privateKey, now = Date.now()) {
+function appJwt(appId, privateKey, now) {
   const issued = Math.floor(now / 1000) - 60
   const encode = (value) =>
     Buffer.from(JSON.stringify(value)).toString('base64url')

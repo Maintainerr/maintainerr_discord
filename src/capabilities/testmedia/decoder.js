@@ -27,7 +27,7 @@ const isTestMediaPayload = (parsed) =>
 
 // People write a sentence before the paste, so look past it: the whole message,
 // then a fenced block, then the outermost braces.
-export function extractPayload(content) {
+function extractPayload(content) {
   const text = content.trim()
   const candidates = [
     text.replace(/^```(?:json|yaml|yml)?\s*([\s\S]*?)```$/i, '$1'),
@@ -73,8 +73,7 @@ export function findPaste(message, ctx) {
         try {
           const { bytes } = await downloadAttachment(
             file,
-            ctx.config.attachmentMaxBytes,
-            ctx.fetch
+            ctx.config.attachmentMaxBytes
           )
           const text = bytes.toString('utf8')
           return extractPayload(text) ? text : null
@@ -138,7 +137,7 @@ export async function handleBotCommand(interaction, { logger }) {
   }
 }
 
-export async function handleDM(message, ctx = {}, text = message.content) {
+export async function handleDM(message, ctx, text = message.content) {
   const content = text.trim()
 
   if (content.toLowerCase() === 'done') {
@@ -192,7 +191,7 @@ export async function handleDM(message, ctx = {}, text = message.content) {
       }
     }
 
-    if (ctx.config?.featureSmartDecoder)
+    if (ctx.config.featureSmartDecoder)
       await sendGuidance(parsed, message.channel, ctx)
 
     await message.channel.send(
@@ -279,8 +278,7 @@ export function readScreenshot(message, ctx) {
         if (!image || !ctx.provider?.vision) return null
         const { bytes, type } = await downloadAttachment(
           image,
-          ctx.config.attachmentMaxBytes,
-          ctx.fetch
+          ctx.config.attachmentMaxBytes
         )
         const extracted = await ctx.provider.complete({
           system:

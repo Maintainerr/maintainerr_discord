@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readConfig, LOG_LEVELS } from '../src/config.js'
+import { readConfig } from '../src/config.js'
 import { isDigits } from '../src/lib/http.js'
 
 test('only the Discord token is required and logging defaults to debug', () => {
@@ -45,7 +45,7 @@ test('configuration reports all errors without echoing invalid values', () => {
 
 test('optional configuration accepts valid IDs and documented log levels', () => {
   for (const id of ['12345678901234567', '12345678901234567890']) {
-    for (const level of LOG_LEVELS) {
+    for (const level of ['debug', 'info', 'warn', 'error', 'silent']) {
       const { config, errors } = readConfig({
         DISCORD_TOKEN: ' fake-token ',
         DISCORD_GUILD_ID: ` ${id} `,

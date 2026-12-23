@@ -31,17 +31,17 @@ export function openDatabase(path = '/data/bot.sqlite') {
     db,
     transaction,
     close: () => db.close(),
-    applySchema: () => db.exec(schema),
-    enqueue(kind, payload, { dedupeKey, now = Date.now() }) {
-      return Number(
-        db
-          .prepare(
-            `INSERT INTO jobs
-        (kind, payload, dedupe_key, available_at, created_at) VALUES (?, ?, ?, ?, ?)`
-          )
-          .run(kind, JSON.stringify(payload), dedupeKey, now, now)
-          .lastInsertRowid
-      )
+    // A duplicate dedupe key throws, unless ignoreDuplicate makes it a no-op
+    // that returns null.
+    enqueue(kind, payload, { dedupeKey, now = Date.now(), ignoreDuplicate }) {
+      const { changes, lastInsertRowid } = db
+        .prepare(
+          `INSERT INTO jobs
+        (kind, payload, dedupe_key, available_at, created_at) VALUES (?, ?, ?, ?, ?)
+        ${ignoreDuplicate ? 'ON CONFLICT(dedupe_key) DO NOTHING' : ''}`
+        )
+        .run(kind, JSON.stringify(payload), dedupeKey, now, now)
+      return changes ? Number(lastInsertRowid) : null
     },
     claimBatch({
       limit = 10,

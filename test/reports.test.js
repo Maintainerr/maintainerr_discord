@@ -7,10 +7,7 @@ import { join } from 'node:path'
 import { ChannelType, Collection } from 'discord.js'
 import { openDatabase, MAX_JOB_ATTEMPTS } from '../src/db.js'
 import { createReportService } from '../src/capabilities/reports/service.js'
-import {
-  createReportDiscord,
-  reportControls,
-} from '../src/capabilities/reports/discord.js'
+import { createReportDiscord } from '../src/capabilities/reports/discord.js'
 import reportsCapability from '../src/capabilities/reports/index.js'
 import { createBridge } from '../src/github/bridge.js'
 import { createDiscordRelay } from '../src/github/discord-relay.js'
@@ -314,13 +311,27 @@ test('staff can publish again after the publish job stops retrying', async (t) =
       store.retry(store.claimBatch()[0], 'GitHub returned HTTP 502.')
     }
   }
-  publish()
-  assert.deepEqual(
-    reportControls(reports.get(report.id)).flatMap((row) =>
-      row.toJSON().components.map((button) => button.custom_id)
-    ),
-    [`report:staff:${report.id}`]
+  const controls = []
+  const discord = createReportDiscord(
+    {
+      channels: {
+        fetch: async () => ({
+          messages: {
+            edit: async (id, { components }) =>
+              controls.push(
+                components.flatMap((row) =>
+                  row.toJSON().components.map((button) => button.custom_id)
+                )
+              ),
+          },
+        }),
+      },
+    },
+    { store, config: { githubEnabled: true } }
   )
+  publish()
+  await discord.update(reports.get(report.id))
+  assert.deepEqual(controls, [[`report:staff:${report.id}`]])
   exhaust(MAX_JOB_ATTEMPTS)
   // Unbound, the retry is refused, so no queued job outlives these attempts.
   unchanged(() => assert.throws(publish, /restore the repository binding/))

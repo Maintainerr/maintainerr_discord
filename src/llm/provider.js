@@ -2,11 +2,10 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { redactSecrets } from '../lib/redaction.js'
 import { readLimited, retryAfterMs } from '../lib/http.js'
 
-export class RequestQueue {
-  constructor({ rpm = 1, capacity = 1, now = Date.now, wait = sleep } = {}) {
+class RequestQueue {
+  constructor({ rpm = 1, now, wait }) {
     this.interval = 60000 / rpm
-    this.capacity = capacity
-    this.tokens = capacity
+    this.tokens = 1
     this.updated = now()
     this.now = now
     this.wait = wait
@@ -18,12 +17,12 @@ export class RequestQueue {
     this.until = Math.max(this.until, timestamp)
   }
 
-  run(fn, { deadline = Infinity } = {}) {
+  run(fn, { deadline }) {
     const result = this.tail.then(async () => {
       const refill = () => {
         const now = this.now()
         this.tokens = Math.min(
-          this.capacity,
+          1,
           this.tokens + (now - this.updated) / this.interval
         )
         this.updated = now
@@ -55,10 +54,10 @@ export class RequestQueue {
 export function createProvider(
   config,
   store,
-  { fetchFn = fetch, queue, wait = sleep, now = Date.now } = {}
+  { fetchFn = fetch, wait = sleep, now = Date.now } = {}
 ) {
   if (!config.llmBaseUrl) return null
-  const requests = queue ?? new RequestQueue({ rpm: config.llmRpm, wait, now })
+  const requests = new RequestQueue({ rpm: config.llmRpm, wait, now })
   const base = config.llmBaseUrl.endsWith('/')
     ? config.llmBaseUrl.slice(0, -1)
     : config.llmBaseUrl
@@ -114,7 +113,7 @@ export function createProvider(
                   1000,
                   retryAfterMs(sent.headers, now()) ?? 1000 * 2 ** attempt
                 )
-              requests.pauseUntil?.(retryAt)
+              requests.pauseUntil(retryAt)
             }
             return sent
           },

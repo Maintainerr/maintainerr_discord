@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { generateKeyPairSync, verify } from 'node:crypto'
 import { openDatabase } from '../src/db.js'
 import { createReportService } from '../src/capabilities/reports/service.js'
-import { appJwt, createGitHub, GitHubError } from '../src/github/client.js'
+import { createGitHub, GitHubError } from '../src/github/client.js'
 import { createBridge } from '../src/github/bridge.js'
 import { createDiscordRelay } from '../src/github/discord-relay.js'
 import { retryAfterMs } from '../src/lib/http.js'
@@ -111,20 +111,8 @@ test('App JWT uses RS256 and installation tokens are cached', async () => {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', {
     modulusLength: 2048,
   })
-  const jwt = appJwt('123', privateKey, 1000000)
-  const [header, payload, signature] = jwt.split('.')
-  assert.equal(JSON.parse(Buffer.from(header, 'base64url')).alg, 'RS256')
-  const claims = JSON.parse(Buffer.from(payload, 'base64url'))
-  assert.equal(claims.exp - claims.iat, 600)
-  assert.ok(
-    verify(
-      'RSA-SHA256',
-      Buffer.from(`${header}.${payload}`),
-      publicKey,
-      Buffer.from(signature, 'base64url')
-    )
-  )
   let exchanges = 0
+  let authorization
   const client = createGitHub(
     {
       githubPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }),
@@ -137,6 +125,7 @@ test('App JWT uses RS256 and installation tokens are cached', async () => {
       fetchFn: async (url, options) => {
         if (url.endsWith('/access_tokens')) {
           exchanges += 1
+          authorization = options.headers.Authorization
           return Response.json({
             token: 'fake-installation-token',
             expires_at: new Date(1000000 + 3600000).toISOString(),
@@ -153,6 +142,20 @@ test('App JWT uses RS256 and installation tokens are cached', async () => {
   await client.list('/repos/Example/scratch/issues')
   await client.list('/repos/Example/scratch/issues')
   assert.equal(exchanges, 1)
+  const [scheme, jwt] = authorization.split(' ')
+  assert.equal(scheme, 'Bearer')
+  const [header, payload, signature] = jwt.split('.')
+  assert.equal(JSON.parse(Buffer.from(header, 'base64url')).alg, 'RS256')
+  const claims = JSON.parse(Buffer.from(payload, 'base64url'))
+  assert.equal(claims.exp - claims.iat, 600)
+  assert.ok(
+    verify(
+      'RSA-SHA256',
+      Buffer.from(`${header}.${payload}`),
+      publicKey,
+      Buffer.from(signature, 'base64url')
+    )
+  )
 })
 
 test('racing publish requests produce one job and one issue', async (t) => {
