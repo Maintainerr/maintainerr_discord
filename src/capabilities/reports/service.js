@@ -84,6 +84,16 @@ export function createReportService(store, config) {
         'UPDATE reports SET thread_id = ?, control_message_id = ?, updated_at = ? WHERE id = ?'
       ).run(threadId, messageId, Date.now(), id)
     },
+    // For a report that never got its thread: nobody can reach it, and its
+    // submission would still count against the reporter.
+    discard(id) {
+      store.transaction(() => {
+        const report = get(id)
+        if (!report || report.thread_id) return
+        db.prepare('DELETE FROM submissions WHERE report_id = ?').run(id)
+        db.prepare('DELETE FROM reports WHERE id = ?').run(id)
+      })
+    },
     finish(id, userId) {
       own(id, userId)
       if (

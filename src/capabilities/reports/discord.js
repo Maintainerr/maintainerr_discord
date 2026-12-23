@@ -361,7 +361,10 @@ export function createReportDiscord(client, ctx) {
             category: id,
             fields: submittedFields(interaction),
           })
-          const thread = await ensureThread(created)
+          const thread = await ensureThread(created).catch((err) => {
+            service.discard(created.id)
+            throw err
+          })
           await interaction.editReply(
             safeMessage(
               `Your report is open in <#${thread.id}>. Add images or text logs there, then choose Done or No Files.`
