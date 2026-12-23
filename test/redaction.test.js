@@ -207,3 +207,40 @@ test('service identifiers survive while login names and credential pairs are red
   for (const input of cases)
     assert.doesNotMatch(redactSecrets(input), /fakeLogin|fakePassword/, input)
 })
+
+test('redaction covers each support ecosystem and preserves surrounding text', () => {
+  const cases = [
+    ['X-Plex-Token=plexFake123', 'plexFake123'],
+    ['api_key=jellyfinFake456', 'jellyfinFake456'],
+    ['X-Emby-Token: embyFake789', 'embyFake789'],
+    ['X-Api-Key: seerrFake123', 'seerrFake123'],
+    ['Radarr apikey=radarrFake456', 'radarrFake456'],
+    ['Sonarr apikey=sonarrFake789', 'sonarrFake789'],
+    ['Tautulli apikey=tautulliFake123', 'tautulliFake123'],
+    ['qBittorrent password="qb fake secret"', 'qb fake secret'],
+    ['username=qbFakeUser', 'qbFakeUser'],
+    ['http://fakeUser:fakePassword@torrent.local:8080', 'fakePassword'],
+    [
+      'https://discord.com/api/webhooks/123456789012345678/webhookFake123',
+      'webhookFake123',
+    ],
+    ['postgresql://fakeUser:dbFakePassword@db.local/app', 'dbFakePassword'],
+    ['Authorization: Bearer bearerFake123', 'bearerFake123'],
+    ['/home/fakeUser/media', 'fakeUser'],
+    ['/Users/fakeUser/logs', 'fakeUser'],
+    ['C:\\Users\\fakeUser\\logs', 'fakeUser'],
+    ['"api_key": "jsonFake123"', 'jsonFake123'],
+    [
+      JSON.stringify(JSON.stringify({ apikey: 'escapedFake123' })),
+      'escapedFake123',
+    ],
+    ['"X-Plex-Token": "nestedPlex123"', 'nestedPlex123'],
+  ]
+  for (const [input, secret] of cases) {
+    // Unquoted values run to end of line, so context sits on its own lines.
+    const result = redactSecrets(`before\n${input}\nafter`)
+    assert.ok(!result.includes(secret), input)
+    assert.ok(result.startsWith('before\n'), input)
+    assert.ok(result.endsWith('\nafter'), input)
+  }
+})

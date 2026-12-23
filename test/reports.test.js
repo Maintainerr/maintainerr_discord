@@ -11,7 +11,6 @@ import { createReportDiscord } from '../src/capabilities/reports/discord.js'
 import reportsCapability from '../src/capabilities/reports/index.js'
 import { createBridge } from '../src/github/bridge.js'
 import { createDiscordRelay } from '../src/github/discord-relay.js'
-import { redactSecrets } from '../src/lib/redaction.js'
 import {
   classifyAttachment,
   downloadAttachment,
@@ -46,43 +45,6 @@ const submit = async (discord, userId = 'fake-user') => {
   })
   return reply
 }
-
-test('redaction covers each support ecosystem and preserves surrounding text', () => {
-  const cases = [
-    ['X-Plex-Token=plexFake123', 'plexFake123'],
-    ['api_key=jellyfinFake456', 'jellyfinFake456'],
-    ['X-Emby-Token: embyFake789', 'embyFake789'],
-    ['X-Api-Key: seerrFake123', 'seerrFake123'],
-    ['Radarr apikey=radarrFake456', 'radarrFake456'],
-    ['Sonarr apikey=sonarrFake789', 'sonarrFake789'],
-    ['Tautulli apikey=tautulliFake123', 'tautulliFake123'],
-    ['qBittorrent password="qb fake secret"', 'qb fake secret'],
-    ['username=qbFakeUser', 'qbFakeUser'],
-    ['http://fakeUser:fakePassword@torrent.local:8080', 'fakePassword'],
-    [
-      'https://discord.com/api/webhooks/123456789012345678/webhookFake123',
-      'webhookFake123',
-    ],
-    ['postgresql://fakeUser:dbFakePassword@db.local/app', 'dbFakePassword'],
-    ['Authorization: Bearer bearerFake123', 'bearerFake123'],
-    ['/home/fakeUser/media', 'fakeUser'],
-    ['/Users/fakeUser/logs', 'fakeUser'],
-    ['C:\\Users\\fakeUser\\logs', 'fakeUser'],
-    ['"api_key": "jsonFake123"', 'jsonFake123'],
-    [
-      JSON.stringify(JSON.stringify({ apikey: 'escapedFake123' })),
-      'escapedFake123',
-    ],
-    ['"X-Plex-Token": "nestedPlex123"', 'nestedPlex123'],
-  ]
-  for (const [input, secret] of cases) {
-    // Unquoted values run to end of line, so context sits on its own lines.
-    const result = redactSecrets(`before\n${input}\nafter`)
-    assert.ok(!result.includes(secret), input)
-    assert.ok(result.startsWith('before\n'), input)
-    assert.ok(result.endsWith('\nafter'), input)
-  }
-})
 
 test('third report in an hour succeeds, fourth fails, cooldown and hour boundaries work', (t) => {
   const store = openDatabase(':memory:')
@@ -212,41 +174,41 @@ test('a report whose forum post fails is removed and frees its rate limit slot',
   assert.equal(count('submissions'), 3)
 })
 
-test('collecting report and redacted logs survive a restart', () => {
+test('collecting report and redacted logs survive a restart', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'maintainerr-report-'))
-  let store = openDatabase(join(directory, 'bot.sqlite'))
-  try {
-    const reports = createReportService(store, {})
-    const report = reports.create({
-      ...reportInput(0),
-      fields: { ...fields, happened: 'Failure with apikey=privateFakeSecret' },
-    })
-    reports.attachThread(report.id, 'fake-thread', 'fake-control')
-    reports.addAttachment(report.id, 'fake-user', {
-      discordId: 'fake-file',
-      filename: 'sample.log',
-      type: 'text/plain',
-      size: 50,
-      content: 'X-Plex-Token=logFakeSecret',
-    })
-    store.close()
-    store = openDatabase(join(directory, 'bot.sqlite'))
-    const restored = createReportService(store, {})
-    assert.equal(restored.get(report.id).state, 'collecting')
-    assert.equal(restored.get(report.id).thread_id, 'fake-thread')
-    assert.doesNotMatch(restored.get(report.id).fields, /privateFakeSecret/)
-    assert.doesNotMatch(
-      restored.attachments(report.id)[0].content,
-      /logFakeSecret/
-    )
-    assert.throws(
-      () => restored.finish(report.id, 'other-user'),
-      /Only the reporter/
-    )
-  } finally {
-    store.close()
+  let store
+  t.after(() => {
+    if (store?.db.isOpen) store.close()
     rmSync(directory, { recursive: true })
-  }
+  })
+  store = openDatabase(join(directory, 'bot.sqlite'))
+  const reports = createReportService(store, {})
+  const report = reports.create({
+    ...reportInput(0),
+    fields: { ...fields, happened: 'Failure with apikey=privateFakeSecret' },
+  })
+  reports.attachThread(report.id, 'fake-thread', 'fake-control')
+  reports.addAttachment(report.id, 'fake-user', {
+    discordId: 'fake-file',
+    filename: 'sample.log',
+    type: 'text/plain',
+    size: 50,
+    content: 'X-Plex-Token=logFakeSecret',
+  })
+  store.close()
+  store = openDatabase(join(directory, 'bot.sqlite'))
+  const restored = createReportService(store, {})
+  assert.equal(restored.get(report.id).state, 'collecting')
+  assert.equal(restored.get(report.id).thread_id, 'fake-thread')
+  assert.doesNotMatch(restored.get(report.id).fields, /privateFakeSecret/)
+  assert.doesNotMatch(
+    restored.attachments(report.id)[0].content,
+    /logFakeSecret/
+  )
+  assert.throws(
+    () => restored.finish(report.id, 'other-user'),
+    /Only the reporter/
+  )
 })
 
 test('publishing requires staff and a completed collection, and queues only once', (t) => {

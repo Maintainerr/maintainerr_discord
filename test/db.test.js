@@ -49,13 +49,15 @@ test('duplicate dedupe keys are rejected even after completion', (t) => {
 
 test('leases exclude other claims and stale owners cannot complete or retry', (t) => {
   const path = mkdtempSync(join(tmpdir(), 'maintainerr-lease-'))
-  const first = openDatabase(join(path, 'bot.sqlite'))
-  const second = openDatabase(join(path, 'bot.sqlite'))
+  let first
+  let second
   t.after(() => {
-    first.close()
-    second.close()
+    first?.close()
+    second?.close()
     rmSync(path, { recursive: true })
   })
+  first = openDatabase(join(path, 'bot.sqlite'))
+  second = openDatabase(join(path, 'bot.sqlite'))
   first.enqueue('publish', {}, { dedupeKey: 'one', now: 0 })
   const [oldJob] = first.claimBatch({ now: 0, leaseMs: 100 })
   assert.deepEqual(second.claimBatch({ now: 99 }), [])
@@ -66,27 +68,27 @@ test('leases exclude other claims and stale owners cannot complete or retry', (t
   assert.ok(second.complete(newJob, 101))
 })
 
-test('retry backoff increases and pending jobs survive reopening', () => {
+test('retry backoff increases and pending jobs survive reopening', (t) => {
   const path = mkdtempSync(join(tmpdir(), 'maintainerr-retry-'))
-  let store = openDatabase(join(path, 'bot.sqlite'))
-  try {
-    store.enqueue('publish', {}, { dedupeKey: 'one', now: 0 })
-    let [job] = store.claimBatch({ now: 0 })
-    store.retry(job, 'first failure', { now: 0 })
-    assert.deepEqual(store.claimBatch({ now: 999 }), [])
-    ;[job] = store.claimBatch({ now: 1000 })
-    store.retry(job, 'second failure', { now: 1000 })
-    store.close()
-    store = openDatabase(join(path, 'bot.sqlite'))
-    assert.deepEqual(store.claimBatch({ now: 2999 }), [])
-    ;[job] = store.claimBatch({ now: 3000 })
-    assert.equal(job.attempts, 3)
-    store.complete(job, 3001)
-    assert.deepEqual(store.claimBatch({ now: 999999 }), [])
-  } finally {
-    store.close()
+  let store
+  t.after(() => {
+    if (store?.db.isOpen) store.close()
     rmSync(path, { recursive: true })
-  }
+  })
+  store = openDatabase(join(path, 'bot.sqlite'))
+  store.enqueue('publish', {}, { dedupeKey: 'one', now: 0 })
+  let [job] = store.claimBatch({ now: 0 })
+  store.retry(job, 'first failure', { now: 0 })
+  assert.deepEqual(store.claimBatch({ now: 999 }), [])
+  ;[job] = store.claimBatch({ now: 1000 })
+  store.retry(job, 'second failure', { now: 1000 })
+  store.close()
+  store = openDatabase(join(path, 'bot.sqlite'))
+  assert.deepEqual(store.claimBatch({ now: 2999 }), [])
+  ;[job] = store.claimBatch({ now: 3000 })
+  assert.equal(job.attempts, 3)
+  store.complete(job, 3001)
+  assert.deepEqual(store.claimBatch({ now: 999999 }), [])
 })
 
 test('daily quota stops at its boundary and resets on a UTC day change', (t) => {

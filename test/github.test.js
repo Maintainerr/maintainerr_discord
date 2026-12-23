@@ -177,24 +177,43 @@ test('racing publish requests produce one job and one issue', async (t) => {
 })
 
 test('restart after remote issue creation recovers through its marker', async (t) => {
-  const env = setup(t)
-  env.reports.requestPublish(env.report.id, {
-    staff: true,
-    guildId: 'scratch-guild',
-  })
-  env.issues.push({
-    number: 99,
-    user: { type: 'Bot' },
-    body: reportMarker(env.report.id),
-    html_url: 'https://github.com/Example/scratch/issues/99',
-  })
-  await env.bridge().runJobs()
-  assert.equal(env.issues.length, 1)
-  assert.equal(env.reports.get(env.report.id).issue_number, 99)
-  assert.equal(
-    env.requests.filter((request) => request.method === 'POST').length,
-    0
-  )
+  // Until our bot id is learned any bot's marker counts; once it is, an issue
+  // another app copied our marker into is not ours. The issues API lists pull
+  // requests too, and one carrying our marker is never ours.
+  for (const [botId, adopted] of [
+    [null, 98],
+    ['7', 99],
+  ]) {
+    const env = setup(t)
+    env.reports.requestPublish(env.report.id, {
+      staff: true,
+      guildId: 'scratch-guild',
+    })
+    if (botId) {
+      // An earlier write bound the repository and learned our bot id.
+      env.store.setCursor('github:repository', '/repos/example/scratch')
+      env.store.setCursor('github:bot', botId)
+    }
+    for (const [number, id, pull_request] of [
+      [97, 7, {}],
+      [98, 9],
+      [99, 7],
+    ])
+      env.issues.push({
+        number,
+        user: { type: 'Bot', id },
+        body: reportMarker(env.report.id),
+        html_url: `https://github.com/Example/scratch/issues/${number}`,
+        pull_request,
+      })
+    await env.bridge().runJobs()
+    assert.equal(env.issues.length, 3)
+    assert.equal(env.reports.get(env.report.id).issue_number, adopted)
+    assert.equal(
+      env.requests.filter((request) => request.method === 'POST').length,
+      0
+    )
+  }
 })
 
 test('comment markers recover a crashed relay and bot comments never bounce back', async (t) => {
@@ -208,7 +227,7 @@ test('comment markers recover a crashed relay and bot comments never bounce back
   env.comments.push({
     id: 55,
     body: commentMarker('fake-message'),
-    user: { type: 'Bot' },
+    user: { type: 'Bot', id: 7 },
     created_at: '2026-11-02T12:00:00Z',
   })
   await bridge.relayReply({
@@ -223,21 +242,129 @@ test('comment markers recover a crashed relay and bot comments never bounce back
     author: 'fake',
     body: 'a human reply',
   })
+  // A reply that quotes a relayed GitHub comment carries its marker.
+  await bridge.relayReply({
+    reportId: env.report.id,
+    messageId: 'quoting-message',
+    author: 'fake',
+    body: 'Quoted reply\n-# maintainerr-discord:github:55:0',
+  })
   assert.equal(env.comments.length, 1)
+  // After a restart, the bot id learned from comment 55 applies from the
+  // first lookup: another app's comment with our marker is not ours, and our
+  // own comment is still recovered.
+  env.comments.push(
+    {
+      id: 56,
+      body: commentMarker('own-message'),
+      user: { type: 'Bot', id: 7 },
+      created_at: '2026-11-02T12:00:00Z',
+    },
+    {
+      id: 57,
+      body: commentMarker('next-message'),
+      user: { type: 'Bot', id: 9 },
+      created_at: '2026-11-02T12:00:00Z',
+    }
+  )
+  const restarted = env.bridge()
+  for (const messageId of ['next-message', 'own-message'])
+    await restarted.relayReply({
+      reportId: env.report.id,
+      messageId,
+      author: 'fake',
+      body: 'another human reply',
+    })
+  assert.equal(env.comments.length, 4)
+  assert.deepEqual(
+    env.store.db
+      .prepare(
+        "SELECT source_id, remote_id FROM sync WHERE direction = 'discord-github' ORDER BY source_id"
+      )
+      .all()
+      .map(({ source_id, remote_id }) => [source_id, remote_id]),
+    [
+      ['fake-message', '55'],
+      ['next-message', '4'],
+      ['own-message', '56'],
+    ]
+  )
+  // Another app's comment, and a comment carrying our marker whoever wrote it,
+  // are not relayed to Discord.
+  env.comments.push(
+    {
+      id: 58,
+      body: 'Build passed',
+      user: { type: 'Bot', login: 'fake-ci[bot]' },
+      created_at: '2026-11-02T12:00:01Z',
+    },
+    {
+      id: 59,
+      body: `${commentMarker('copied-message')}\nCopied reply`,
+      user: { type: 'User', login: 'fake-user' },
+      created_at: '2026-11-02T12:00:01Z',
+    }
+  )
   await bridge.poll()
   assert.equal(env.relayed.filter(([kind]) => kind === 'comment').length, 0)
-  env.reports.queueReply(env.reports.get(env.report.id), {
-    id: 'bot-message',
-    author: { bot: true },
-    content: 'relayed',
-    attachments: { size: 0 },
+  // GitHub can convert an issue into a pull request. Poll then leaves that
+  // report alone: a reply after the merge changes nothing in Discord, and the
+  // pull request is not reopened or otherwise written to.
+  env.change()
+  Object.assign(env.issues[0], {
+    pull_request: { merged_at: '2026-11-02T12:00:01Z' },
+    state: 'closed',
+    closed_at: '2026-11-02T12:00:01Z',
   })
-  assert.equal(
-    env.store.db
-      .prepare("SELECT count(*) AS count FROM jobs WHERE kind = 'comment'")
-      .get().count,
-    0
+  env.comments.push({
+    id: 60,
+    body: 'A reply after the merge',
+    user: { type: 'User', login: 'fake-user' },
+    created_at: '2026-11-02T12:00:02Z',
+  })
+  const relayed = env.relayed.length
+  const sent = env.requests.length
+  await bridge.poll()
+  assert.equal(env.relayed.length, relayed)
+  assert.deepEqual(
+    env.requests.slice(sent).map(({ method }) => method),
+    ['GET']
   )
+  assert.equal(env.issues[0].state, 'closed')
+  // A bot's message is never queued, and a repeated human message is queued
+  // once and writes nothing.
+  const human = {
+    id: 'human-message',
+    author: { bot: false, username: 'fake-user' },
+    content: 'A human reply',
+    attachments: { size: 0 },
+  }
+  const writes = () =>
+    env.store.db.prepare('SELECT total_changes() AS count').get().count
+  for (const [message, queued, written] of [
+    [
+      {
+        id: 'bot-message',
+        author: { bot: true },
+        content: 'relayed',
+        attachments: { size: 0 },
+      },
+      0,
+      0,
+    ],
+    [human, 1, 1],
+    [human, 1, 0],
+  ]) {
+    const before = writes()
+    env.reports.queueReply(env.reports.get(env.report.id), message)
+    assert.equal(writes() - before, written)
+    assert.equal(
+      env.store.db
+        .prepare("SELECT count(*) AS count FROM jobs WHERE kind = 'comment'")
+        .get().count,
+      queued
+    )
+  }
   for (const [body, marked] of [
     ['-# maintainerr-discord:github:55:0', true],
     ['Relayed reply\n-# maintainerr-discord:github:55:1', true],
