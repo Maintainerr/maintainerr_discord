@@ -18,6 +18,9 @@ const textExtensions = new Set([
   'csv',
 ])
 
+// A file the bot refuses, with a message the uploader can act on.
+export class AttachmentError extends Error {}
+
 export function classifyAttachment(attachment, maxBytes) {
   if (
     !Number.isSafeInteger(attachment.size) ||
@@ -49,13 +52,13 @@ export async function downloadAttachment(
   fetchFn = fetch
 ) {
   const classification = classifyAttachment(attachment, maxBytes)
-  if (classification.error) throw new Error(classification.error)
+  if (classification.error) throw new AttachmentError(classification.error)
   const url = new URL(attachment.url)
   if (
     url.protocol !== 'https:' ||
     !['cdn.discordapp.com', 'media.discordapp.net'].includes(url.hostname)
   )
-    throw new Error('Attachments must use Discord hosting.')
+    throw new AttachmentError('Attachments must use Discord hosting.')
   const response = await fetchFn(url, {
     redirect: 'error',
     signal: AbortSignal.timeout(15000),
@@ -63,7 +66,7 @@ export async function downloadAttachment(
   if (!response.ok)
     throw new Error(`Attachment download returned HTTP ${response.status}.`)
   const bytes = await readLimited(response, maxBytes)
-  if (!bytes.length) throw new Error('Empty files are not accepted.')
+  if (!bytes.length) throw new AttachmentError('Empty files are not accepted.')
   const filePrefix = bytes.subarray(0, 4).toString()
   const signatures = {
     'image/png': bytes
@@ -77,9 +80,9 @@ export async function downloadAttachment(
       filePrefix === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP',
   }
   if (classification.kind === 'image' && !signatures[classification.type])
-    throw new Error('The file content does not match its image type.')
+    throw new AttachmentError('The file content does not match its image type.')
   if (classification.kind === 'text' && (!isUtf8(bytes) || bytes.includes(0)))
-    throw new Error(
+    throw new AttachmentError(
       'This file contains binary data. Copy the log into a plain text file instead.'
     )
   return { ...classification, bytes }

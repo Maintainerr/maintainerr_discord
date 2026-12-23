@@ -479,6 +479,84 @@ test('one failed report restore or a bad App key stops nothing else; a failed se
   }
 })
 
+test('report threads explain refused files and log failed downloads at debug', async (t) => {
+  const store = openDatabase(':memory:')
+  t.after(() => store.close())
+  const reports = createReportService(store, {})
+  const report = reports.create(reportInput(0))
+  reports.attachThread(report.id, 'fake-thread', 'fake-control')
+  let download
+  t.mock.method(globalThis, 'fetch', async () => download())
+  const logs = []
+  const discord = createReportDiscord(
+    {},
+    {
+      config: { attachmentMaxBytes: 100 },
+      store,
+      logger: {
+        debug: (...args) => logs.push(['debug', ...args]),
+        warn: (...args) => logs.push(['warn', ...args]),
+      },
+    }
+  )
+  const log = {
+    name: 'app.log',
+    contentType: 'text/plain',
+    url: 'https://cdn.discordapp.com/attachments/fake/app.log',
+  }
+  const png = { ...log, name: 'app.png', contentType: 'image/png' }
+  const body = (text) => () => new Response(text)
+  const send = (file, reply) =>
+    discord.message({
+      channelId: 'fake-thread',
+      author: { id: 'fake-user', bot: false },
+      content: '',
+      attachments: [{ ...file, id: 'fake-file', size: 10 }],
+      reply,
+    })
+  // A confirmation that fails after the save must not ask for the file again.
+  download = body('Invented log line')
+  const replies = []
+  await assert.rejects(
+    send(log, async (message) => {
+      replies.push(message.content)
+      if (replies.length === 1) throw new Error('Service Unavailable')
+    }),
+    { message: 'Service Unavailable' }
+  )
+  assert.equal(reports.attachments(report.id).length, 1)
+  assert.ok(!replies.some((text) => text.includes('could not be saved')))
+  const fail = () => {
+    throw new TypeError('fetch failed')
+  }
+  // The reporter chose Done while the file was downloading.
+  const late = () => {
+    reports.finish(report.id, 'fake-user')
+    return new Response('Invented log line')
+  }
+  // [file, download, what the reply says]
+  const cases = [
+    [{ ...log, name: 'app.exe' }, null, 'Only PNG, JPEG, GIF, WebP images'],
+    [{ ...log, url: 'http://internal.local/app.log' }, null, 'Discord hosting'],
+    [log, body(''), 'Empty files are not accepted.'],
+    [png, body('not an image'), 'does not match its image type.'],
+    [log, body('a\0b'), 'This file contains binary data.'],
+    [log, fail, 'The file could not be saved. Please try again in a moment.'],
+    [log, late, 'This report is not collecting files.'],
+  ]
+  for (const [file, response, reply] of cases) {
+    download = response
+    let sent
+    await send(file, async (message) => (sent = message.content))
+    assert.ok(sent.includes(reply), sent)
+  }
+  assert.deepEqual(
+    logs.map(([level]) => level),
+    ['debug']
+  )
+  assert.equal(logs[0].at(-1).message, 'fetch failed')
+})
+
 test('attachment allowlist rejects size, executables and disguised binary files', async () => {
   assert.match(
     classifyAttachment(
