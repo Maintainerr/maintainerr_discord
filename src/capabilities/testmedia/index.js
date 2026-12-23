@@ -21,7 +21,7 @@ export default {
       if (
         allowsScreenshot(message, ctx.config, client.user?.id) &&
         !isTestMediaText(message.content) &&
-        (await handleScreenshot(message, ctx))
+        (await handleScreenshot(message, ctx, client.user?.id))
       )
         return
       if (message.channel.type === ChannelType.DM) {

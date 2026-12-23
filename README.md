@@ -58,7 +58,9 @@ Every feature is off by default. With only a token, the bot answers `/testmedia`
   and, with `DISCORD_WELCOME_ROLE_ID`, gives them that role once they have
   accepted the server rules.
 - **Screenshots** (`FEATURE_SCREENSHOTS`): reads Test Media screenshots. Needs a
-  model with `LLM_VISION=true`; without one the bot asks for the copied text.
+  model with `LLM_VISION=true`; without one the bot asks for the copied text in
+  DMs and mentions. In the support channels, an image it cannot read as a Test
+  Media result gets the usual answer.
 
 A model is optional. Without one, answers are documentation links. Free tiers
 may keep prompts to train their models, and support questions contain logs and
