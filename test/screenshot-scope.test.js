@@ -121,7 +121,9 @@ test('support answers each forum post once, using its title, and leaves pastes t
     featureScreenshots: false,
     featureSmartDecoder: true,
     supportChannelIds: ['support'],
+    attachmentMaxBytes: 1048576,
   }
+  let downloads = 0
   const onMessage = capture(support.register, {
     config,
     store,
@@ -129,6 +131,10 @@ test('support answers each forum post once, using its title, and leaves pastes t
     answer: async (question) => {
       asked.push(question)
       return 'An answer.'
+    },
+    fetch: async () => {
+      downloads += 1
+      return new Response(paste)
     },
   })
   const answered = []
@@ -180,6 +186,26 @@ test('support answers each forum post once, using its title, and leaves pastes t
   await onMessage(
     message('later', 'later', 'support', 'sixth', 'More help?', 'Question')
   )
+  assert.doesNotMatch(answered.at(-1).payload.content, /Tip:/)
+  // So a post holding one is answered like any other, and the file Discord
+  // makes of a long result is not downloaded.
+  await onMessage({
+    ...message('unread', 'unread', 'support', 'seventh', '', 'Rule help'),
+    attachments: [
+      {
+        name: 'message.txt',
+        contentType: 'text/plain; charset=utf-8',
+        size: paste.length,
+        url: 'https://cdn.discordapp.com/attachments/1/2/message.txt',
+      },
+    ],
+  })
+  assert.deepEqual(
+    answered.map((entry) => entry.id),
+    ['post', 'direct', 'later', 'unread']
+  )
+  assert.equal(asked.at(-1), 'Rule help')
+  assert.equal(downloads, 0)
   assert.doesNotMatch(answered.at(-1).payload.content, /Tip:/)
 })
 
